@@ -1,0 +1,202 @@
+"""One sweep: read every shop, store what it showed, rank what is new, mail it.
+
+The order matters. Listings are marked seen only after the mail that carried them went, so a
+failed send leaves them new for the next sweep; a shop read for the first time is recorded at
+once and announces nothing.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import re
+import threading
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from collectorkit import collect, images, mail, notify, runs, seen
+from collectorkit.db import DB
+from collectorkit.llm import LLM
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from . import collection, judge, sources
+from .config import Settings
+
+log = logging.getLogger(__name__)
+LOCK = threading.Lock()  # sweeps never overlap
+ENV = Environment(
+    loader=FileSystemLoader(Path(__file__).parent / "templates"),
+    autoescape=select_autoescape(["html"]),
+)
+MAX_PICKS, MAX_REST = 20, 40
+HEARTBEAT = "heartbeat_week"
+LIKES = "likes"  # {"notes": str, "never": [words]}, edited on the Likes page
+
+
+def likes(db: DB) -> dict:
+    got = db.get(LIKES, {})
+    never = [str(w).strip().lower() for w in got.get("never", []) if str(w).strip()]
+    return {"notes": str(got.get("notes", "")), "never": never}
+
+
+def unwanted(name: str, tags: list[str], never: list[str]) -> bool:
+    """True if a word on the never list appears in the title or tags as a whole word."""
+    text = " ".join([name] + tags).lower()
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) for w in never)
+
+
+def store(db: DB, items: list[collect.Item]) -> None:
+    stamp = runs.now()
+    with db.tx() as c:
+        c.executemany(
+            "INSERT INTO listings (source, key, name, url, price, image, tags, first_seen,"
+            " last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(source, key) DO UPDATE SET name = excluded.name, url = excluded.url,"
+            " price = excluded.price, image = excluded.image, tags = excluded.tags,"
+            " last_seen = excluded.last_seen",
+            [
+                (i.source, i.key, i.name, i.url, i.price, i.image, json.dumps(i.tags), stamp, stamp)
+                for i in items
+            ],
+        )
+
+
+def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list[dict]]:
+    """Sort this sweep's new listings into (picks, rest), each a list of listing rows."""
+    c = s.common
+    model = LLM(c.llm_url, c.llm_key, c.llm_model)
+    mine, owned = likes(db), collection.owned(db)
+    picks: list[dict] = []
+    rest: list[dict] = []
+    asked = 0
+    for i in new:
+        r = dict(db.one("SELECT * FROM listings WHERE source = ? AND key = ?", i.source, i.key))
+        if unwanted(i.name, i.tags, mine["never"]):
+            db.run("UPDATE listings SET dropped = 1, judged = ? WHERE id = ?", runs.now(), r["id"])
+            continue
+        r["photo"] = r["photo"] or images.download(i.image, s.img_dir, referer=i.url)
+        got = None
+        if model.on and asked < s.judge_cap:  # past the cap a listing is shown unranked
+            asked += 1
+            jpeg = None
+            if r["photo"]:
+                jpeg = images.as_jpeg((s.img_dir / r["photo"]).read_bytes(), 768)
+            told = {"name": i.name, "shop": i.source, "tags": i.tags, "price": i.price}
+            got = judge.listing(db, model, owned, mine["notes"], told, jpeg)
+        r["liked"], r["reason"] = got or (0, "")
+        db.run(
+            "UPDATE listings SET liked = ?, reason = ?, photo = ?, judged = ? WHERE id = ?",
+            r["liked"],
+            r["reason"],
+            r["photo"],
+            runs.now(),
+            r["id"],
+        )
+        (picks if r["liked"] >= 2 else rest).append(r)
+    log.info("ranked %s new, model calls %s", len(new), model.usage.calls)
+    return sorted(picks, key=lambda r: -r["liked"]), rest
+
+
+def send(
+    db: DB, s: Settings, run_id: int, picks: list[dict], rest: list[dict], more: int = 0
+) -> str:
+    """Mail the picks and the rest, or the weekly heartbeat when both are empty; 'sent',
+    'off' or 'failed: <reason>'."""
+    c = s.common
+    if not c.mail_on:
+        return "off"
+    day = dt.datetime.now(ZoneInfo(c.timezone))
+    subject = f"Keyboards: {len(picks)} for you, {len(rest)} other new ({day:%d %b})"
+    if not picks and not rest:
+        subject = f"Keyboards: nothing new, still running ({day:%d %b})"
+    photos = mail.Photos(domain=c.name, limit=MAX_PICKS + MAX_REST)
+    for r, side in [(r, 640) for r in picks] + [(r, 320) for r in rest]:
+        if r["photo"]:
+            photos.add(r["photo"], mail.thumb(s.img_dir / r["photo"], side))
+    cover = runs.coverage(db, run_id)
+    html = ENV.get_template("mail.html").render(
+        picks=picks,
+        rest=rest,
+        more=more,
+        coverage=cover,
+        src=photos.src,
+        link=c.link,
+        title=subject,
+    )
+    lines = [f"{r['name']}  {r['price']}  {r['url']}" for r in picks + rest]
+    text = "\n".join([subject, ""] + lines + [""] + cover)
+    result = mail.send(
+        c.smtp_host, c.smtp_port, c.mail_from, c.mail_to, subject, html, text, photos, "Keyboards"
+    )
+    if result == "sent" and picks:
+        pushed = notify.send(c.apprise_urls, subject, picks[0]["name"], c.link("/new"), "Open")
+        log.info("alert: %s", pushed)
+    return result
+
+
+def heartbeat(db: DB, s: Settings, run_id: int) -> str:
+    """On a Monday with nothing to show, one short mail a week says the watch still runs."""
+    day = dt.datetime.now(ZoneInfo(s.common.timezone))
+    week = f"{day.isocalendar().year}-{day.isocalendar().week}"
+    if not s.common.mail_on or day.weekday() != 0 or db.get(HEARTBEAT, "") == week:
+        return "nothing new"
+    result = send(db, s, run_id, [], [])
+    if result == "sent":
+        db.put(HEARTBEAT, week)
+        return "nothing new"
+    return result
+
+
+def run(
+    db: DB, s: Settings, trigger: str = "schedule", notify_on: bool = True, sample: int = 0
+) -> int:
+    """Run one sweep; returns its run id, or 0 when another sweep is still going.
+
+    ``sample`` treats the first N listings of each shop as new and marks nothing seen: a
+    preview of the ranking, with no mail."""
+    if LOCK.locked():
+        return 0
+    with LOCK:
+        return _run(db, s, trigger, notify_on and not sample, sample)
+
+
+def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int:
+    run_id = runs.start(db, trigger)
+    try:
+        new: list[collect.Item] = []
+        read: dict[str, list[str]] = {}  # the keys each shop showed this sweep
+        for got in collect.run(sources.jobs()):
+            if got.items is None:  # a failed read is not an empty one
+                runs.source(db, run_id, got.name, error=got.error, seconds=got.seconds)
+                continue
+            runs.source(db, run_id, got.name, count=len(got.items), seconds=got.seconds)
+            store(db, got.items)
+            fresh = set(seen.fresh(db, got.name, [i.key for i in got.items]))
+            new += got.items[:sample] if sample else [i for i in got.items if i.key in fresh]
+            read[got.name] = [i.key for i in got.items]
+        picks, rest = rank(db, s, new)
+        # One mail carries only so many; the others are on the New page, and are not marked
+        # as mailed.
+        more = len(picks[MAX_PICKS:]) + len(rest[MAX_REST:])
+        picks, rest = picks[:MAX_PICKS], rest[:MAX_REST]
+        if not notify_on:
+            result = "off" if new else "nothing new"
+        elif picks or rest:
+            result = send(db, s, run_id, picks, rest, more)
+        else:
+            result = heartbeat(db, s, run_id)
+        if result == "sent":
+            ids = [(runs.now(), r["id"]) for r in picks + rest]
+            with db.tx() as c:
+                c.executemany("UPDATE listings SET mailed = ? WHERE id = ?", ids)
+        for name, keys in read.items():
+            if sample:
+                break
+            if result in ("sent", "nothing new") or not seen.baselined(db, name):
+                seen.commit(db, name, keys)
+        runs.finish(db, run_id, alerts=result)
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        log.exception("sweep crashed")
+        runs.finish(db, run_id, status="failed", error=type(e).__name__)
+    return run_id

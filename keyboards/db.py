@@ -1,0 +1,59 @@
+"""The app's schema. The run ledger, the seen-before store and the model answer cache come
+from collectorkit."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from collectorkit import llm_cache, runs, seen
+from collectorkit.db import DB
+
+SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + """
+CREATE TABLE IF NOT EXISTS listings (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    price TEXT NOT NULL DEFAULT '',
+    image TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    -- NULL for a listing no sweep has sorted: a baseline's, which is never announced.
+    judged TEXT,
+    liked INTEGER NOT NULL DEFAULT 0,
+    dropped INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    mailed TEXT,
+    photo TEXT NOT NULL DEFAULT '',
+    UNIQUE (source, key)
+);
+CREATE TABLE IF NOT EXISTS collection (
+    id TEXT PRIMARY KEY,
+    item TEXT NOT NULL,
+    variant TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    maker TEXT NOT NULL DEFAULT '',
+    vendor TEXT NOT NULL DEFAULT '',
+    order_ref TEXT NOT NULL DEFAULT '',
+    bought TEXT NOT NULL DEFAULT '',
+    gbp_paid REAL,
+    gbp_is_estimate INTEGER NOT NULL DEFAULT 0,
+    seller_status TEXT NOT NULL DEFAULT '',
+    projected_ship TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+def migrate(c: sqlite3.Connection) -> None:
+    """Columns added after the first release go here, one ``add_column`` each."""
+    del c
+
+
+def open_db(path: Path) -> DB:
+    db = DB(path, SCHEMA, migrate)
+    runs.mark_interrupted(db)
+    return db

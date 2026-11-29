@@ -1,0 +1,112 @@
+"""What Luke owns and has on order. The records are built outside the app and loaded as a
+whole; the app's database is the only copy the cluster holds."""
+
+from __future__ import annotations
+
+import math
+
+from collectorkit.db import DB
+
+# The dataset's states, grouped the way the pages show them.
+GROUPS = {
+    "open": "On order",
+    "have": "On the shelf",
+    "closed": "Cancelled, refunded or sold",
+}
+COLUMNS = (
+    "id, item, variant, category, maker, vendor, order_ref, bought, gbp_paid,"
+    " gbp_is_estimate, seller_status, projected_ship, state"
+)
+
+
+def group(state: str) -> str:
+    s = state.lower()
+    if s.startswith(("chase", "check", "group buy")):
+        return "open"
+    if s.startswith(("received", "assumed")):
+        return "have"
+    return "closed"
+
+
+def _num(v) -> float | None:
+    try:
+        n = None if v is None or v == "" else float(v)
+    except (TypeError, ValueError):
+        return None
+    return n if n is not None and math.isfinite(n) else None  # "Infinity" is not a price
+
+
+def _text(v) -> str:
+    return "" if v is None else str(v).strip()
+
+
+def rows(records: list) -> list[tuple]:
+    """Rows for the collection table. Raises ValueError when the file is not the dataset."""
+    if not isinstance(records, list) or not records:
+        raise ValueError("expected a list of records")
+    out, ids = [], set()
+    for r in records:
+        if not isinstance(r, dict) or not _text(r.get("id")) or not _text(r.get("item")):
+            raise ValueError("a record has no id or no item")
+        if r["id"] in ids:
+            raise ValueError(f"id {r['id']} appears twice")
+        ids.add(r["id"])
+        out.append(
+            (
+                _text(r["id"]),
+                _text(r["item"]),
+                _text(r.get("variant")),
+                _text(r.get("category")),
+                _text(r.get("maker")),
+                _text(r.get("vendor")),
+                _text(r.get("order_ref")),
+                _text(r.get("date")),
+                _num(r.get("gbp_paid")),
+                int(bool(r.get("gbp_is_estimate"))),
+                _text(r.get("seller_status")),
+                _text(r.get("projected_ship")),
+                _text(r.get("state")),
+            )
+        )
+    return out
+
+
+def replace(db: DB, records: list) -> int:
+    """Swap the whole collection for ``records`` in one transaction; returns how many."""
+    new = rows(records)
+    with db.tx() as c:
+        c.execute("DELETE FROM collection")
+        marks = ", ".join("?" * 13)
+        c.executemany(f"INSERT INTO collection ({COLUMNS}) VALUES ({marks})", new)  # nosec B608
+    return len(new)
+
+
+def owned(db: DB) -> dict[str, list[str]]:
+    """What is owned or on order, as names per category: what the judge ranks against."""
+    out: dict[str, list[str]] = {}
+    for r in db.all("SELECT category, item, state FROM collection ORDER BY bought DESC"):
+        names = out.setdefault(r["category"] or "other", [])
+        if group(r["state"]) != "closed" and r["item"] not in names:
+            names.append(r["item"])
+    return out
+
+
+def find(db: DB, show: str = "", category: str = "", vendor: str = "", q: str = "") -> list[dict]:
+    """Records for a page, newest purchase first, undated last."""
+    out = []
+    for r in db.all("SELECT * FROM collection ORDER BY bought = '', bought DESC, item"):
+        d = dict(r)
+        d["group"] = group(d["state"])
+        if show and d["group"] != show:
+            continue
+        if category and d["category"] != category:
+            continue
+        if vendor and d["vendor"] != vendor:
+            continue
+        words = " ".join(
+            [d["item"], d["variant"], d["maker"], d["vendor"], d["order_ref"], d["id"]]
+        ).lower()
+        if q and not all(w in words for w in q.lower().split()):
+            continue
+        out.append(d)
+    return out

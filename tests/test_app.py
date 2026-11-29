@@ -1,0 +1,154 @@
+"""The behaviours every collector keeps, and this app's own, with the shops, the model and
+the mail stubbed. Every record here is made up."""
+
+import pytest
+from collectorkit import collect, runs
+from fastapi.testclient import TestClient
+from keyboards import collection, config, judge, sweep
+from keyboards.db import open_db
+from keyboards.web import create_app
+
+RECORDS = [
+    {
+        "id": "K1",
+        "item": "Board One",
+        "category": "keyboard",
+        "vendor": "Shop",
+        "date": "2024-01-02",
+    }
+    | {"gbp_paid": 400, "state": "received"},
+    {"id": "K2", "item": "GMK Made Up", "category": "keycaps", "order_ref": "#77"}
+    | {"gbp_paid": "Infinity", "state": "chase: not shipped", "projected_ship": "Q1 2027"},
+    {"id": "K3", "item": "Sold Board", "category": "keyboard", "state": "refunded"},
+]
+
+
+def item(key, name=""):
+    return collect.Item(key, name or f"Item {key}", f"https://shop.example/{key}", "10.00 USD")
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("KEYBOARDS_DATA", str(tmp_path))
+    monkeypatch.setenv("KEYBOARDS_PUBLIC_URL", "https://keyboards.example.test")
+    monkeypatch.setenv("KEYBOARDS_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("KEYBOARDS_MAIL_FROM", "noreply@example.test")
+    monkeypatch.setenv("KEYBOARDS_MAIL_TO", "me@example.test")
+    monkeypatch.setenv("KEYBOARDS_LLM_URL", "https://llm.example.test")
+    monkeypatch.setenv("KEYBOARDS_LLM_KEY", "k")
+    s = config.load()
+    state = {"shop": [item("1"), item("2")], "mail": "sent", "sent": [], "like": {}}
+
+    def jobs():
+        def read():
+            if state["shop"] is None:
+                raise TimeoutError("shop down")
+            return list(state["shop"])
+
+        return [("Shop", read)]
+
+    def send(*args):
+        if state["mail"] == "sent":
+            state["sent"].append(args[4])  # the subject
+        return state["mail"]
+
+    def listing(_db, _model, _owned, _notes, told, _photo):
+        return state["like"].get(told["name"])
+
+    monkeypatch.setattr(sweep.sources, "jobs", jobs)
+    monkeypatch.setattr(sweep.mail, "send", send)
+    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: "off")
+    monkeypatch.setattr(sweep.judge, "listing", listing)
+    monkeypatch.setattr(sweep.images, "download", lambda *a, **k: "")
+    return s, open_db(s.common.db_path), state
+
+
+def subject(state):
+    return [x.split(" (")[0] for x in state["sent"]]
+
+
+def test_the_first_sweep_is_a_baseline_and_new_listings_are_mailed_once(env):
+    s, db, state = env
+    sweep.run(db, s)
+    assert state["sent"] == []
+    state["shop"] = [item("1"), item("2"), item("3", "GMK New"), item("4")]
+    state["like"] = {"GMK New": (3, "a GMK set")}
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert subject(state) == ["Keyboards: 1 for you, 1 other new"]
+    assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 2
+
+
+def test_a_failed_send_leaves_the_listing_new(env):
+    s, db, state = env
+    sweep.run(db, s)
+    state["shop"], state["mail"] = [item("1"), item("3")], "failed: SMTPConnectError"
+    run_id = sweep.run(db, s)
+    assert db.one("SELECT alerts FROM runs WHERE id = ?", run_id)["alerts"].startswith("failed")
+    assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 0
+    state["mail"] = "sent"
+    sweep.run(db, s)
+    assert subject(state) == ["Keyboards: 0 for you, 1 other new"]
+
+
+def test_a_failed_source_is_not_a_success_and_retires_nothing(env):
+    s, db, state = env
+    sweep.run(db, s)
+    before = runs.last_success(db)
+    state["shop"] = None
+    run_id = sweep.run(db, s)
+    assert db.one("SELECT status FROM runs WHERE id = ?", run_id)["status"] == "failed"
+    assert runs.coverage(db, run_id) == ["Shop: FAILED (TimeoutError)"]
+    assert runs.last_success(db) == before
+    assert db.one("SELECT COUNT(*) n FROM listings")["n"] == 2
+
+
+def test_a_never_word_hides_a_listing_and_a_sample_marks_nothing(env):
+    s, db, state = env
+    db.put(sweep.LIKES, {"notes": "", "never": ["Deskmat"]})
+    sweep.run(db, s)
+    state["shop"] = [item("5", "Big deskmat"), item("6", "Deskmats are not the word")]
+    sweep.run(db, s, sample=2)
+    assert state["sent"] == []
+    sweep.run(db, s)
+    assert subject(state) == ["Keyboards: 0 for you, 1 other new"]
+    client = TestClient(create_app(s, db))
+    assert "Big deskmat" not in client.get("/new").text
+    assert "Deskmats are not the word" in client.get("/new").text
+
+
+def test_only_a_well_formed_answer_is_a_verdict():
+    assert judge.verdict({"like": 3, "reason": "x"}) == (3, "x")
+    for bad in (None, {}, {"like": True}, {"like": 4}, {"like": "2"}, [1]):
+        assert judge.verdict(bad) is None
+
+
+def test_the_collection_loads_and_its_pages_show_it(env):
+    s, db, _ = env
+    assert collection.replace(db, RECORDS) == 3
+    with pytest.raises(ValueError):
+        collection.replace(db, [{"id": "K1"}])
+    assert db.one("SELECT COUNT(*) n FROM collection")["n"] == 3  # a bad file replaces nothing
+    assert collection.owned(db) == {"keyboard": ["Board One"], "keycaps": ["GMK Made Up"]}
+    client = TestClient(create_app(s, db))
+    home = client.get("/").text
+    assert "Board One" in home and "£400" in home and "2 with no price" in home
+    assert "Sold Board" not in client.get("/?show=have").text
+    orders = client.get("/orders").text
+    assert "GMK Made Up" in orders and "#77" in orders and "Q1 2027" in orders
+    assert "Board One" not in orders
+    assert client.post("/likes", data={"notes": "GMK", "never": "a, b"}).status_code == 200
+    assert sweep.likes(db) == {"notes": "GMK", "never": ["a", "b"]}
+
+
+def test_pages_health_and_metrics(env):
+    s, db, _ = env
+    sweep.run(db, s)
+    client = TestClient(create_app(s, db))
+    for path in ("/", "/orders", "/new", "/likes", "/log"):
+        assert client.get(path).status_code == 200
+    assert client.get("/health").json()["ok"] is True
+    body = client.get("/metrics").text
+    assert "keyboards_listings 2" in body
+    assert "keyboards_last_success_timestamp_seconds 0" not in body
+    assert client.get("/img/..%2Fkeyboards.db").status_code == 404
