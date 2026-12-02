@@ -7,12 +7,13 @@ import datetime as dt
 import json
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, metrics, runs, scheduler
+from fieldkit import design, images, metrics, runs, scheduler
 from fieldkit.db import DB
 
 from . import collection, sweep
@@ -21,6 +22,8 @@ from .db import open_db
 
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
+PHOTO_UPLOAD = 25_000_000
+PHOTOS = threading.Lock()
 
 
 def ago(stamp: str | None) -> str:
@@ -47,6 +50,20 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     app = FastAPI(title="endgame", docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     design.mount(app)
+
+    @app.middleware("http")
+    async def same_origin(request: Request, call_next):
+        """A write is taken only from the app's own pages, not from a form on another site."""
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            site = request.headers.get("sec-fetch-site")
+            origin = request.headers.get("origin")
+            host = request.headers.get("host", "")
+            if (site and site not in ("same-origin", "none")) or (
+                origin and urlsplit(origin).netloc != host
+            ):
+                return PlainTextResponse("cross-site request refused", status_code=403)
+        return await call_next(request)
+
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters.update(ago=ago, gbp=gbp)
 
@@ -117,6 +134,40 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         db.put(sweep.LIKES, {"notes": notes.strip()[:4000], "never": words[:200]})
         return RedirectResponse("/likes?saved=1", status_code=303)
 
+    @app.get("/item/{item_id}", response_class=HTMLResponse)
+    def item(request: Request, item_id: str):
+        found = [i for i in collection.find(db) if i["id"] == item_id]
+        if not found:
+            raise HTTPException(404)
+        return page(request, "item.html", "shelf", i=found[0])
+
+    def fetch_photos():
+        """Fetch the photos still owed, one at a time: a load of links returns at once."""
+        with PHOTOS:
+            for r in db.all("SELECT id, url FROM piece_photos WHERE url != '' AND fetched != url"):
+                name = images.download(r["url"], s.img_dir, referer=r["url"])
+                if name:
+                    db.run(
+                        "UPDATE piece_photos SET photo = ?, fetched = url"
+                        " WHERE id = ? AND url = ? AND fetched != url",
+                        name,
+                        r["id"],
+                        r["url"],
+                    )
+
+    @app.post("/item/{item_id}/photo")
+    async def item_photo(item_id: str, file: UploadFile | None = None):
+        if file is None or db.one("SELECT 1 FROM collection WHERE id = ?", item_id) is None:
+            raise HTTPException(404)
+        raw = await file.read(PHOTO_UPLOAD + 1)
+        if len(raw) > PHOTO_UPLOAD:
+            raise HTTPException(413, "file too large")
+        try:
+            collection.set_photo(db, item_id, images.store(raw, s.img_dir, 1600))
+        except ValueError as e:
+            raise HTTPException(400, "not an image") from e
+        return RedirectResponse(f"/item/{item_id}", status_code=303)
+
     @app.get("/log", response_class=HTMLResponse)
     def log_page(request: Request):
         recent = db.all("SELECT * FROM runs ORDER BY id DESC LIMIT 30")
@@ -133,14 +184,21 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         )
 
     @app.post("/import")
-    async def import_data(file: UploadFile | None = None):
+    async def import_data(kind: str = Form("collection"), file: UploadFile | None = None):
         if file is None:
             raise HTTPException(400, "no file")
         raw = await file.read(MAX_UPLOAD + 1)
         if len(raw) > MAX_UPLOAD:
             raise HTTPException(413, "file too large")
         try:
-            collection.replace(db, json.loads(raw))
+            data = json.loads(raw)
+            if kind == "collection":
+                collection.replace(db, data)
+            elif kind == "photos":
+                collection.photo_links(db, data)
+                threading.Thread(target=fetch_photos, daemon=True).start()
+            else:
+                raise ValueError("unknown kind")
         except ValueError as e:  # JSONDecodeError is one
             raise HTTPException(400, f"not loaded: {type(e).__name__}") from e
         return RedirectResponse("/log", status_code=303)
@@ -169,6 +227,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     )
 
     if start_scheduler:
+        # Photos owed from a load that a restart cut short.
+        threading.Thread(target=fetch_photos, daemon=True).start()
         scheduler.start(s.schedule, s.common.timezone, lambda: sweep.run(db, s), "sweep")
         if db.one("SELECT 1 FROM runs LIMIT 1") is None:
             # A fresh volume: take the baseline now, so the last-success gauge is set well

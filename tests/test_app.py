@@ -1,6 +1,7 @@
 """The behaviours every collector keeps, and this app's own, with the shops, the model and
 the mail stubbed. Every record here is made up."""
 
+import io
 import os
 
 import pytest
@@ -9,6 +10,7 @@ from endgame.db import open_db
 from endgame.web import create_app
 from fastapi.testclient import TestClient
 from fieldkit import collect, runs
+from PIL import Image
 
 RECORDS = [
     {
@@ -172,3 +174,52 @@ def test_pages_and_mail_use_the_shared_design_and_load_nothing_from_elsewhere(en
     assert client.get("/design/icons/endgame.svg").status_code == 200
     assert "prefers-color-scheme: dark" in state["html"]  # the shared frame's dark colours
     assert "Item 3" in state["html"]
+
+
+def jpeg() -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (40, 30), "navy").save(out, "JPEG")
+    return out.getvalue()
+
+
+def test_a_piece_has_a_page_and_a_photo_that_a_reload_keeps(env):
+    s, db, _ = env
+    collection.replace(db, RECORDS)
+    client = TestClient(create_app(s, db))
+    first = RECORDS[0]["id"]
+    assert "No photo yet" in client.get("/").text
+    assert RECORDS[0]["item"] in client.get(f"/item/{first}").text
+    assert client.get("/item/nope").status_code == 404
+    bad = client.post(f"/item/{first}/photo", files={"file": ("a.jpg", b"not a photo")})
+    assert bad.status_code == 400
+    ok = client.post(
+        f"/item/{first}/photo", files={"file": ("a.jpg", jpeg())}, follow_redirects=False
+    )
+    assert ok.status_code == 303
+    name = db.one("SELECT photo FROM piece_photos WHERE id = ?", first)["photo"]
+    assert client.get(f"/img/{name}").status_code == 200
+    collection.replace(db, RECORDS)  # the records are reloaded; the photo stays
+    assert f"/img/{name}" in client.get("/").text
+
+
+def test_photo_links_must_be_https_and_a_write_from_another_site_is_refused(env):
+    s, db, _ = env
+    collection.replace(db, RECORDS)
+    assert collection.photo_links(db, {"K1": "https://img.example.test/a.jpg"}) == 1
+    assert collection.photo_links(db, {"K1": "https://img.example.test/a.jpg"}) == 0
+    with pytest.raises(ValueError):
+        collection.photo_links(db, {"K1": "http://img.example.test/a.jpg"})
+    client = TestClient(create_app(s, db))
+    data = {"notes": "x", "never": ""}
+    assert (
+        client.post("/likes", data=data, headers={"Origin": "https://evil.example"}).status_code
+        == 403
+    )
+    assert (
+        client.post("/likes", data=data, headers={"Sec-Fetch-Site": "cross-site"}).status_code
+        == 403
+    )
+    assert (
+        client.post("/likes", data=data, headers={"Origin": "http://testserver"}).status_code == 200
+    )
+    assert sweep.likes(db)["notes"] == "x"

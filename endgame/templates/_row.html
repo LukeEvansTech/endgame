@@ -1,6 +1,6 @@
 {% macro row(i) -%}
 <li class="row is-{{ i.group }}">
-  <div class="row-link">
+  <a class="row-link" href="/item/{{ i.id }}">
     <span class="code">{{ i.id }}</span>
     <span class="what">
       <span class="t">{{ i.item }}{% if i.variant %} · {{ i.variant }}{% endif %}</span>
@@ -12,6 +12,6 @@
     </span>
     <span class="price">{{ i.gbp_paid | gbp }}{% if i.gbp_is_estimate %}<span class="sub"> est.</span>{% endif %}</span>
     <span class="st">{{ i.state }}</span>
-  </div>
+  </a>
 </li>
 {%- endmacro %}

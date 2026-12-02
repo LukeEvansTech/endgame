@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ i.item }} · Endgame{% endblock %}
+{% block main %}
+<p class="back"><a href="/">Collection</a></p>
+<h1 class="title">{{ i.item }}</h1>
+{% if i.photo %}<p class="piece-photo"><a href="/img/{{ i.photo }}"><img src="/img/{{ i.photo }}" alt="{{ i.item }}"></a></p>{% endif %}
+<dl class="facts">
+  <dt>Record</dt><dd class="num">{{ i.id }}</dd>
+  <dt>State</dt><dd class="{{ 'mark-open' if i.group == 'open' }}">{{ i.state }}</dd>
+  <dt>Kind</dt><dd>{{ i.category or 'Not set' }}</dd>
+  <dt>Variant</dt><dd>{{ i.variant or 'Not set' }}</dd>
+  <dt>Maker</dt><dd>{{ i.maker or 'Not set' }}</dd>
+  <dt>Seller</dt><dd>{{ i.vendor or 'Not known' }}</dd>
+  <dt>Order</dt><dd class="num">{{ i.order_ref or 'No reference' }}</dd>
+  <dt>Bought</dt><dd class="num">{{ i.bought or 'No date' }}</dd>
+  <dt>Paid</dt><dd class="num">{{ i.gbp_paid | gbp }}{% if i.gbp_is_estimate %} <span class="sub">(estimate from another currency)</span>{% endif %}</dd>
+  <dt>Seller says</dt><dd>{{ i.seller_status or 'Nothing on record' }}</dd>
+  <dt>Ships</dt><dd>{{ i.projected_ship or 'No estimate on record' }}</dd>
+</dl>
+<h2 class="rule-head"><span>Photo</span></h2>
+<form class="upload" method="post" action="/item/{{ i.id }}/photo" enctype="multipart/form-data">
+  <label><span>{{ 'Replace it with' if i.photo else 'Add one' }}</span><input type="file" name="file" accept="image/*" required></label>
+  <button class="btn" type="submit">Save photo</button>
+</form>
+{% endblock %}
