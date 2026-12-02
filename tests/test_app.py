@@ -54,6 +54,7 @@ def env(tmp_path, monkeypatch):
     def send(*args):
         if state["mail"] == "sent":
             state["sent"].append(args[4])  # the subject
+            state["html"] = args[5]
         return state["mail"]
 
     def listing(_db, _model, _owned, _notes, told, _photo):
@@ -156,3 +157,18 @@ def test_pages_health_and_metrics(env):
     assert "endgame_listings 2" in body
     assert "endgame_last_success_timestamp_seconds 0" not in body
     assert client.get("/img/..%2Fendgame.db").status_code == 404
+
+
+def test_pages_and_mail_use_the_shared_design_and_load_nothing_from_elsewhere(env):
+    s, db, state = env
+    sweep.run(db, s)
+    state["shop"].append(item("3"))
+    sweep.run(db, s)
+    client = TestClient(create_app(s, db))
+    home = client.get("/").text
+    assert 'data-app="endgame"' in home
+    assert "//fonts." not in home and "cdn" not in home.lower()
+    assert client.get("/design/app.css").status_code == 200
+    assert client.get("/design/icons/endgame.svg").status_code == 200
+    assert "prefers-color-scheme: dark" in state["html"]  # the shared frame's dark colours
+    assert "Item 3" in state["html"]

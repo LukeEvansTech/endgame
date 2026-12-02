@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, images, mail, notify, runs, seen
+from fieldkit import collect, design, images, mail, notify, runs, seen
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -26,7 +26,7 @@ from .config import Settings
 log = logging.getLogger(__name__)
 BUSY = threading.Event()  # this process is sweeping: what the pages show
 ENV = Environment(
-    loader=FileSystemLoader(Path(__file__).parent / "templates"),
+    loader=FileSystemLoader([Path(__file__).parent / "templates", design.PATH]),
     autoescape=select_autoescape(["html"]),
 )
 MAX_PICKS, MAX_REST = 20, 40
@@ -107,10 +107,13 @@ def send(
     if not c.mail_on:
         return "off"
     day = dt.datetime.now(ZoneInfo(c.timezone))
-    subject = f"Endgame: {len(picks)} for you, {len(rest)} other new ({day:%d %b})"
+    heading = f"{len(picks)} for you, {len(rest)} other new"
+    subject = f"Endgame: {heading} ({day:%d %b})"
     if not picks and not rest:
+        heading = "Nothing new, still running"
         subject = f"Endgame: nothing new, still running ({day:%d %b})"
-    photos = mail.Photos(domain=c.name, limit=MAX_PICKS + MAX_REST)
+    photos = mail.Photos(domain=c.name, limit=MAX_PICKS + MAX_REST + 1)
+    photos.add("icon", design.icon_jpeg("endgame"))
     for r, side in [(r, 640) for r in picks] + [(r, 320) for r in rest]:
         if r["photo"]:
             photos.add(r["photo"], mail.thumb(s.img_dir / r["photo"], side))
@@ -118,11 +121,16 @@ def send(
     html = ENV.get_template("mail.html").render(
         picks=picks,
         rest=rest,
-        more=more,
+        notes=[f"{more} more new on the New page."] if more else [],
         coverage=cover,
         src=photos.src,
-        link=c.link,
+        icon=photos.src("icon"),
         title=subject,
+        heading=heading,
+        summary="",
+        date=f"{day:%a %d %b}",
+        d=design.mail("endgame"),
+        web=(c.link("/new"), "Open Endgame"),
     )
     lines = [f"{r['name']}  {r['price']}  {r['url']}" for r in picks + rest]
     text = "\n".join([subject, ""] + lines + [""] + cover)
@@ -130,7 +138,14 @@ def send(
         c.smtp_host, c.smtp_port, c.mail_from, c.mail_to, subject, html, text, photos, "Endgame"
     )
     if result == "sent" and picks:
-        pushed = notify.send(c.apprise_urls, subject, picks[0]["name"], c.link("/new"), "Open")
+        first, extra = picks[0], len(picks) - 1
+        title, body, button = notify.compose(
+            "New for you",
+            first["name"],
+            [first["price"], first["source"], f"{extra} more" if extra else ""],
+            "listing",
+        )
+        pushed = notify.send(c.apprise_urls, title, body, c.link("/new"), button)
         log.info("alert: %s", pushed)
     return result
 

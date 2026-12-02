@@ -2,7 +2,7 @@
 {% block title %}New · Endgame{% endblock %}
 {% macro cell(r) -%}
 <li class="cell">
-  <a class="cell-link" href="{{ r.url }}" rel="noreferrer">
+  <a class="cell-link" href="{{ r.url }}" rel="noopener noreferrer">
     <span class="cell-head"><span class="code">{{ r.source }}</span><span class="age">{{ r.first_seen | ago }}</span></span>
     <span class="ph">{% if r.photo %}<img src="/img/{{ r.photo }}" alt="" loading="lazy" decoding="async">{% else %}<span class="no-ph">No photo</span>{% endif %}</span>
     <span class="t">{{ r.name }}</span>
@@ -13,7 +13,7 @@
 {%- endmacro %}
 {% block main %}
 {% if not picks and not rest %}
-<div class="empty"><p>No new listings to show yet. A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new.</p></div>
+<div class="panel"><div class="state"><p class="muted">No new listings to show yet. A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new.</p></div></div>
 {% endif %}
 {% if picks %}
 <h2 class="rule-head"><span>For you</span><span class="n">{{ picks | length }}</span></h2>

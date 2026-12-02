@@ -11,7 +11,7 @@
       <span class="sub">{{ i.bought or 'No date' }}{% if i.projected_ship %} · ships {{ i.projected_ship }}{% endif %}</span>
     </span>
     <span class="price">{{ i.gbp_paid | gbp }}{% if i.gbp_is_estimate %}<span class="sub"> est.</span>{% endif %}</span>
-    <span class="state">{{ i.state }}</span>
+    <span class="st">{{ i.state }}</span>
   </div>
 </li>
 {%- endmacro %}
