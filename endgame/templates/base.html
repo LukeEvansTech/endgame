@@ -21,7 +21,8 @@
   </header>
   <main class="container">
     <p class="status">
-      {% if running %}<span><i class="dot"></i>Sweeping now</span>
+      {% if not watch_on %}<span><i class="dot"></i>The watch for new listings is off</span>
+      {% elif running %}<span><i class="dot"></i>Sweeping now</span>
       {% elif last_run %}<span><i class="dot {{ 'bad' if last_run.status == 'failed' or last_run.alerts.startswith('failed') else ('warn' if last_run.status == 'partial' else 'ok') }}"></i>Shops checked {{ last_run.finished | ago }}</span>
       {% else %}<span><i class="dot warn"></i>Shops not checked yet</span>{% endif %}
     </p>

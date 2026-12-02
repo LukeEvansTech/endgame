@@ -223,3 +223,14 @@ def test_photo_links_must_be_https_and_a_write_from_another_site_is_refused(env)
         client.post("/likes", data=data, headers={"Origin": "http://testserver"}).status_code == 200
     )
     assert sweep.likes(db)["notes"] == "x"
+
+
+def test_with_the_watch_off_no_sweep_starts_and_the_pages_say_so(env, monkeypatch):
+    _, db, _ = env
+    monkeypatch.setenv("ENDGAME_SCHEDULE", "off")
+    off = config.load()
+    monkeypatch.setattr(sweep, "run", lambda *a, **k: pytest.fail("a sweep started"))
+    client = TestClient(create_app(off, db, start_scheduler=True))
+    assert "The watch is off" in client.get("/log").text
+    assert "Check the shops now" not in client.get("/log").text
+    assert client.post("/sweep").status_code == 409

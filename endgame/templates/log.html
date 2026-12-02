@@ -2,8 +2,8 @@
 {% block title %}Log · Endgame{% endblock %}
 {% block main %}
 <div class="lead">
-  <p class="muted">Next sweep {{ next_at.strftime('%a %d %b %H:%M') }}. {{ counts.collection }} records in the collection, {{ counts.listings }} shop listings on record.</p>
-  <form method="post" action="/sweep"><button class="btn" type="submit" {{ 'disabled' if running }}>Check the shops now</button></form>
+  <p class="muted">{% if next_at %}Next sweep {{ next_at.strftime('%a %d %b %H:%M') }}.{% else %}The watch is off: no shop is read.{% endif %} {{ counts.collection }} records in the collection, {{ counts.listings }} shop listings on record.</p>
+  {% if next_at %}<form method="post" action="/sweep"><button class="btn" type="submit" {{ 'disabled' if running }}>Check the shops now</button></form>{% endif %}
 </div>
 <h2 class="rule-head"><span>Sweeps</span><span class="n">{{ recent | length }}</span></h2>
 {% if recent %}

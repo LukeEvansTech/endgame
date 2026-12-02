@@ -17,6 +17,12 @@ class Settings:
     judge_cap: int
 
     @property
+    def watch_on(self) -> bool:
+        """``ENDGAME_SCHEDULE=off`` runs the collection pages alone: no sweep, by schedule or
+        by hand."""
+        return self.schedule.strip().lower() != "off"
+
+    @property
     def img_dir(self) -> Path:
         return self.common.data_dir / "img"
 
