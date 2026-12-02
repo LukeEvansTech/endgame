@@ -8,6 +8,7 @@ once and announces nothing.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import logging
 import re
@@ -35,9 +36,43 @@ LIKES = "likes"  # {"notes": str, "never": [words]}, edited on the Likes page
 
 
 def likes(db: DB) -> dict:
-    got = db.get(LIKES, {})
+    return likes_from(db.get(LIKES, {}))
+
+
+def likes_from(got: dict) -> dict:
     never = [str(w).strip().lower() for w in got.get("never", []) if str(w).strip()]
     return {"notes": str(got.get("notes", "")), "never": never}
+
+
+def likes_version(stored: dict) -> str:
+    """What a Likes form was drawn from; a save from an older drawing is refused."""
+    return hashlib.sha256(json.dumps(stored, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def save_likes(db: DB, was: str, notes: str, never: str) -> bool:
+    """Store the likes if they are still as the form saw them; False when they changed since.
+    The check and the write are one transaction. A field sent back unchanged keeps its stored
+    value."""
+    with db.tx() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT value FROM kv WHERE key = ?", (LIKES,)).fetchone()
+        stored = json.loads(row["value"]) if row else {}
+        if likes_version(stored) != was:
+            return False
+        new = dict(stored)
+        text = notes.replace("\r\n", "\n").strip()[:4000]
+        if text != str(stored.get("notes", "")).strip():
+            new["notes"] = text
+        words = [w.strip().lower() for w in never.replace("\n", ",").split(",") if w.strip()][:200]
+        if words != likes_from(stored)["never"]:
+            new["never"] = words
+        if new != stored:
+            c.execute(
+                "INSERT INTO kv (key, value) VALUES (?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (LIKES, json.dumps(new)),
+            )
+    return True
 
 
 def unwanted(name: str, tags: list[str], never: list[str]) -> bool:

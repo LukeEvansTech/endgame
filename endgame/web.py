@@ -127,12 +127,19 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     @app.get("/likes", response_class=HTMLResponse)
     def likes_page(request: Request, saved: str = ""):
-        return page(request, "likes.html", "likes", p=sweep.likes(db), saved=saved)
+        return page(
+            request,
+            "likes.html",
+            "likes",
+            p=sweep.likes(db),
+            was=sweep.likes_version(db.get(sweep.LIKES, {})),
+            saved=saved,
+        )
 
     @app.post("/likes")
-    def likes_save(notes: str = Form(""), never: str = Form("")):
-        words = [w.strip() for w in never.replace("\n", ",").split(",") if w.strip()]
-        db.put(sweep.LIKES, {"notes": notes.strip()[:4000], "never": words[:200]})
+    def likes_save(was: str = Form(...), notes: str = Form(""), never: str = Form("")):
+        if not sweep.save_likes(db, was, notes, never):
+            raise HTTPException(409, "the likes changed since this page was opened; reload it")
         return RedirectResponse("/likes?saved=1", status_code=303)
 
     @app.get("/item/{item_id}", response_class=HTMLResponse)

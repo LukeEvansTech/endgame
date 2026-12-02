@@ -144,7 +144,10 @@ def test_the_collection_loads_and_its_pages_show_it(env):
     orders = client.get("/orders").text
     assert "GMK Made Up" in orders and "#77" in orders and "Q1 2027" in orders
     assert "Board One" not in orders
-    assert client.post("/likes", data={"notes": "GMK", "never": "a, b"}).status_code == 200
+    was = sweep.likes_version({})
+    form = {"notes": "GMK", "never": "a, b", "was": was}
+    assert client.post("/likes", data=form).status_code == 200
+    assert client.post("/likes", data=form | {"notes": "late"}).status_code == 409  # a stale form
     assert sweep.likes(db) == {"notes": "GMK", "never": ["a", "b"]}
 
 
@@ -210,7 +213,7 @@ def test_photo_links_must_be_https_and_a_write_from_another_site_is_refused(env)
     with pytest.raises(ValueError):
         collection.photo_links(db, {"K1": "http://img.example.test/a.jpg"})
     client = TestClient(create_app(s, db))
-    data = {"notes": "x", "never": ""}
+    data = {"notes": "x", "never": "", "was": sweep.likes_version({})}
     assert (
         client.post("/likes", data=data, headers={"Origin": "https://evil.example"}).status_code
         == 403
