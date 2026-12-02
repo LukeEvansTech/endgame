@@ -6,11 +6,11 @@ ARG VERSION=0.0.0-dev
 ENV APP_VERSION=${VERSION} \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    KEYBOARDS_DATA=/data \
+    ENDGAME_DATA=/data \
     HOME=/tmp
 
-LABEL org.opencontainers.image.source="https://github.com/LukeEvansTech/keyboards" \
-      org.opencontainers.image.title="keyboards" \
+LABEL org.opencontainers.image.source="https://github.com/LukeEvansTech/endgame" \
+      org.opencontainers.image.title="endgame" \
       org.opencontainers.image.description="Keyboard and keycap collection, and a watch for new releases" \
       org.opencontainers.image.version="${VERSION}"
 
@@ -25,7 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl git \
     && apt-get purge -y git && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
-COPY keyboards ./keyboards
+COPY endgame ./endgame
 
 RUN mkdir -p /data && chown -R 65532:65532 /data
 VOLUME ["/data"]
@@ -34,5 +34,5 @@ USER 65532:65532
 # Kubernetes probes own liveness (/health); an image healthcheck would double-probe.
 HEALTHCHECK NONE
 EXPOSE 8080
-ENTRYPOINT ["python", "-m", "keyboards"]
+ENTRYPOINT ["python", "-m", "endgame"]
 CMD ["serve"]

@@ -9,7 +9,7 @@ from typing import Callable
 from collectorkit import collect, images
 
 # Say who is asking; a shop that refuses this client is not read at all.
-UA = "keyboards/1 (+https://github.com/LukeEvansTech/keyboards)"
+UA = "endgame/1 (+https://github.com/LukeEvansTech/endgame)"
 collect.UA = UA
 images.UA = UA
 

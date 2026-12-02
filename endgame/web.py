@@ -44,7 +44,7 @@ def gbp(value: float | None) -> str:
 
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
     db = opened or open_db(s.common.db_path)
-    app = FastAPI(title="keyboards", docs_url=None, redoc_url=None)
+    app = FastAPI(title="endgame", docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters.update(ago=ago, gbp=gbp)
@@ -161,7 +161,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     delivered = runs.DELIVERED + " AND alerts NOT LIKE 'failed%' AND alerts != 'off'"
     metrics.mount(
         app,
-        "keyboards",
+        "endgame",
         s.common.version,
         lambda: runs.last_success(db, delivered),
         lambda: {"listings": db.one("SELECT COUNT(*) n FROM listings")["n"]},

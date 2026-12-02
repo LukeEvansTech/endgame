@@ -4,9 +4,9 @@ the mail stubbed. Every record here is made up."""
 import pytest
 from collectorkit import collect, runs
 from fastapi.testclient import TestClient
-from keyboards import collection, config, judge, sweep
-from keyboards.db import open_db
-from keyboards.web import create_app
+from endgame import collection, config, judge, sweep
+from endgame.db import open_db
+from endgame.web import create_app
 
 RECORDS = [
     {
@@ -29,13 +29,13 @@ def item(key, name=""):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("KEYBOARDS_DATA", str(tmp_path))
-    monkeypatch.setenv("KEYBOARDS_PUBLIC_URL", "https://keyboards.example.test")
-    monkeypatch.setenv("KEYBOARDS_SMTP_HOST", "smtp.example.test")
-    monkeypatch.setenv("KEYBOARDS_MAIL_FROM", "noreply@example.test")
-    monkeypatch.setenv("KEYBOARDS_MAIL_TO", "me@example.test")
-    monkeypatch.setenv("KEYBOARDS_LLM_URL", "https://llm.example.test")
-    monkeypatch.setenv("KEYBOARDS_LLM_KEY", "k")
+    monkeypatch.setenv("ENDGAME_DATA", str(tmp_path))
+    monkeypatch.setenv("ENDGAME_PUBLIC_URL", "https://endgame.example.test")
+    monkeypatch.setenv("ENDGAME_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("ENDGAME_MAIL_FROM", "noreply@example.test")
+    monkeypatch.setenv("ENDGAME_MAIL_TO", "me@example.test")
+    monkeypatch.setenv("ENDGAME_LLM_URL", "https://llm.example.test")
+    monkeypatch.setenv("ENDGAME_LLM_KEY", "k")
     s = config.load()
     state = {"shop": [item("1"), item("2")], "mail": "sent", "sent": [], "like": {}}
 
@@ -75,7 +75,7 @@ def test_the_first_sweep_is_a_baseline_and_new_listings_are_mailed_once(env):
     state["like"] = {"GMK New": (3, "a GMK set")}
     sweep.run(db, s)
     sweep.run(db, s)
-    assert subject(state) == ["Keyboards: 1 for you, 1 other new"]
+    assert subject(state) == ["Endgame: 1 for you, 1 other new"]
     assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 2
 
 
@@ -88,7 +88,7 @@ def test_a_failed_send_leaves_the_listing_new(env):
     assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 0
     state["mail"] = "sent"
     sweep.run(db, s)
-    assert subject(state) == ["Keyboards: 0 for you, 1 other new"]
+    assert subject(state) == ["Endgame: 0 for you, 1 other new"]
 
 
 def test_a_failed_source_is_not_a_success_and_retires_nothing(env):
@@ -111,7 +111,7 @@ def test_a_never_word_hides_a_listing_and_a_sample_marks_nothing(env):
     sweep.run(db, s, sample=2)
     assert state["sent"] == []
     sweep.run(db, s)
-    assert subject(state) == ["Keyboards: 0 for you, 1 other new"]
+    assert subject(state) == ["Endgame: 0 for you, 1 other new"]
     client = TestClient(create_app(s, db))
     assert "Big deskmat" not in client.get("/new").text
     assert "Deskmats are not the word" in client.get("/new").text
@@ -149,6 +149,6 @@ def test_pages_health_and_metrics(env):
         assert client.get(path).status_code == 200
     assert client.get("/health").json()["ok"] is True
     body = client.get("/metrics").text
-    assert "keyboards_listings 2" in body
-    assert "keyboards_last_success_timestamp_seconds 0" not in body
-    assert client.get("/img/..%2Fkeyboards.db").status_code == 404
+    assert "endgame_listings 2" in body
+    assert "endgame_last_success_timestamp_seconds 0" not in body
+    assert client.get("/img/..%2Fendgame.db").status_code == 404

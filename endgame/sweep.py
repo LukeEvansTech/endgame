@@ -107,9 +107,9 @@ def send(
     if not c.mail_on:
         return "off"
     day = dt.datetime.now(ZoneInfo(c.timezone))
-    subject = f"Keyboards: {len(picks)} for you, {len(rest)} other new ({day:%d %b})"
+    subject = f"Endgame: {len(picks)} for you, {len(rest)} other new ({day:%d %b})"
     if not picks and not rest:
-        subject = f"Keyboards: nothing new, still running ({day:%d %b})"
+        subject = f"Endgame: nothing new, still running ({day:%d %b})"
     photos = mail.Photos(domain=c.name, limit=MAX_PICKS + MAX_REST)
     for r, side in [(r, 640) for r in picks] + [(r, 320) for r in rest]:
         if r["photo"]:
@@ -127,7 +127,7 @@ def send(
     lines = [f"{r['name']}  {r['price']}  {r['url']}" for r in picks + rest]
     text = "\n".join([subject, ""] + lines + [""] + cover)
     result = mail.send(
-        c.smtp_host, c.smtp_port, c.mail_from, c.mail_to, subject, html, text, photos, "Keyboards"
+        c.smtp_host, c.smtp_port, c.mail_from, c.mail_to, subject, html, text, photos, "Endgame"
     )
     if result == "sent" and picks:
         pushed = notify.send(c.apprise_urls, subject, picks[0]["name"], c.link("/new"), "Open")

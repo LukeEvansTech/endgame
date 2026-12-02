@@ -1,9 +1,9 @@
-"""keyboards command line.
+"""endgame command line.
 
-python -m keyboards serve                 # web UI on :8080 plus the scheduled sweeps
-python -m keyboards sweep [--no-notify]   # one sweep now
-python -m keyboards sweep --sample N      # rank the first N per shop; no mail, nothing marked
-python -m keyboards load FILE             # replace the collection from collection.json
+python -m endgame serve                 # web UI on :8080 plus the scheduled sweeps
+python -m endgame sweep [--no-notify]   # one sweep now
+python -m endgame sweep --sample N      # rank the first N per shop; no mail, nothing marked
+python -m endgame load FILE             # replace the collection from collection.json
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from .db import open_db
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="keyboards")
+    ap = argparse.ArgumentParser(prog="endgame")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve")
     sw = sub.add_parser("sweep")

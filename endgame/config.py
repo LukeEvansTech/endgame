@@ -23,9 +23,9 @@ class Settings:
 
 def load() -> Settings:
     s = Settings(
-        common=Common.load("KEYBOARDS"),
-        schedule=env_str("KEYBOARDS_SCHEDULE", "0 7 * * *"),
-        judge_cap=env_int("KEYBOARDS_JUDGE_CAP", 80),
+        common=Common.load("ENDGAME"),
+        schedule=env_str("ENDGAME_SCHEDULE", "0 7 * * *"),
+        judge_cap=env_int("ENDGAME_JUDGE_CAP", 80),
     )
     s.img_dir.mkdir(parents=True, exist_ok=True)
     return s
