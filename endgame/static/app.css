@@ -314,3 +314,12 @@ textarea.input {
   gap: var(--space-xs);
   text-decoration: none;
 }
+
+/* A piece's variant can run to a paragraph; its own page has the whole of it. */
+.piece .sub {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
