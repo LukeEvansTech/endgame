@@ -13,7 +13,7 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
 Every shop is read from its Shopify product feed (`endgame/sources.py`). Without
 `ENDGAME_LLM_URL` new listings are still mailed, unranked.
 
-Built on [collectorkit](https://github.com/LukeEvansTech/collectorkit).
+Built on [fieldkit](https://github.com/LukeEvansTech/fieldkit).
 
 ## Run it
 
@@ -26,8 +26,8 @@ python -m endgame sweep              # the first one is the baseline: stored, no
 python -m endgame serve
 ```
 
-Settings are `ENDGAME_*` environment variables (`endgame/config.py` and collectorkit's
+Settings are `ENDGAME_*` environment variables (`endgame/config.py` and fieldkit's
 `Common`).
 
-After `uv pip compile requirements.in -o requirements.txt`, put the collectorkit tag back in
+After `uv pip compile requirements.in -o requirements.txt`, put the fieldkit tag back in
 `requirements.txt`: the compiler writes the commit, and a commit is never offered an update.

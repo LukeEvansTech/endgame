@@ -8,12 +8,12 @@ import json
 import threading
 from pathlib import Path
 
-from collectorkit import metrics, runs, scheduler
-from collectorkit.db import DB
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from fieldkit import metrics, runs, scheduler
+from fieldkit.db import DB
 
 from . import collection, sweep
 from .config import Settings
@@ -53,7 +53,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         base = {
             "nav": nav,
             "version": s.common.version,
-            "running": sweep.LOCK.locked(),
+            "running": sweep.BUSY.is_set(),
             "last_run": db.one("SELECT * FROM runs WHERE finished IS NOT NULL ORDER BY id DESC"),
             "open_count": len(collection.find(db, show="open")),
         }

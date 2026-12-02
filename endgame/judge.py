@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import json
 
-from collectorkit import llm_cache
-from collectorkit.db import DB
-from collectorkit.llm import LLM
+from fieldkit import llm_cache
+from fieldkit.db import DB
+from fieldkit.llm import LLM
 
 JUDGE = """You are sorting one new listing from a mechanical keyboard shop for a collector.
 
@@ -48,7 +48,7 @@ def listing(
         listing=json.dumps(told, ensure_ascii=False),
     )
     photos = [photo] if photo else None
-    answer = llm_cache.ask(db, model, prompt, photos, 300)
+    answer = llm_cache.ask(db, model, prompt, photos, 1500)
     got = verdict(answer)
     if got is None and answer is not None:
         # JSON that is not a verdict was stored as an answer; drop it so the question is

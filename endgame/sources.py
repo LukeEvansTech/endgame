@@ -6,12 +6,11 @@ from __future__ import annotations
 import time
 from typing import Callable
 
-from collectorkit import collect, images
+from fieldkit import collect, net
 
 # Say who is asking; a shop that refuses this client is not read at all.
 UA = "endgame/1 (+https://github.com/LukeEvansTech/endgame)"
-collect.UA = UA
-images.UA = UA
+net.set_agent(UA)
 
 Job = tuple[str, Callable[[], list[collect.Item]]]
 

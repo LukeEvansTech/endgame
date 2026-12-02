@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 
-from collectorkit.db import DB
+from fieldkit.db import DB
 
 # The dataset's states, grouped the way the pages show them.
 GROUPS = {

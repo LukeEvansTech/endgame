@@ -1,12 +1,14 @@
 """The behaviours every collector keeps, and this app's own, with the shops, the model and
 the mail stubbed. Every record here is made up."""
 
+import os
+
 import pytest
-from collectorkit import collect, runs
-from fastapi.testclient import TestClient
 from endgame import collection, config, judge, sweep
 from endgame.db import open_db
 from endgame.web import create_app
+from fastapi.testclient import TestClient
+from fieldkit import collect, runs
 
 RECORDS = [
     {
@@ -29,6 +31,8 @@ def item(key, name=""):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    for name in [n for n in os.environ if n.startswith("ENDGAME_")]:
+        monkeypatch.delenv(name)  # a setting from the shell must not reach a test
     monkeypatch.setenv("ENDGAME_DATA", str(tmp_path))
     monkeypatch.setenv("ENDGAME_PUBLIC_URL", "https://endgame.example.test")
     monkeypatch.setenv("ENDGAME_SMTP_HOST", "smtp.example.test")
