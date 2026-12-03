@@ -110,7 +110,8 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
         if unwanted(i.name, i.tags, mine["never"]):
             db.run("UPDATE listings SET dropped = 1, judged = ? WHERE id = ?", runs.now(), r["id"])
             continue
-        r["photo"] = r["photo"] or images.download(i.image, s.img_dir, referer=i.url)
+        if not (r["photo"] and (s.img_dir / r["photo"]).is_file()):  # a kept file can be gone
+            r["photo"] = images.download(i.image, s.img_dir, referer=i.url)
         got = None
         if model.on and asked < s.judge_cap:  # past the cap a listing is shown unranked
             asked += 1
@@ -121,7 +122,8 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
             got = judge.listing(db, model, owned, mine["notes"], told, jpeg)
         r["liked"], r["reason"] = got or (0, "")
         db.run(
-            "UPDATE listings SET liked = ?, reason = ?, photo = ?, judged = ? WHERE id = ?",
+            # dropped = 0: hidden by a Never word since removed, it is shown again.
+            "UPDATE listings SET dropped = 0, liked = ?, reason = ?, photo = ?, judged = ? WHERE id = ?",
             r["liked"],
             r["reason"],
             r["photo"],

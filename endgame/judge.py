@@ -33,10 +33,12 @@ One JSON object and nothing else: no other keys, no words around it, no second a
 
 def verdict(answer: dict | None) -> tuple[int, str] | None:
     """(liked 0-3, reason), or None when the answer is not a verdict."""
-    like = answer.get("like") if isinstance(answer, dict) else None
+    if not isinstance(answer, dict) or set(answer) != {"like", "reason"}:
+        return None
+    like, reason = answer["like"], answer["reason"]
     if isinstance(like, bool) or not isinstance(like, int) or not 0 <= like <= 3:
         return None
-    return like, str(answer.get("reason") or "")[:120]  # type: ignore[union-attr]
+    return (like, reason[:120]) if isinstance(reason, str) else None
 
 
 def listing(

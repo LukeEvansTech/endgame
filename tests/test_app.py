@@ -70,6 +70,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: "off")
     monkeypatch.setattr(sweep.judge, "listing", listing)
     monkeypatch.setattr(sweep.images, "download", lambda *a, **k: "")
+    # The weekly mail goes on Mondays only; without this, mail counts depend on the day.
+    monkeypatch.setattr(sweep, "heartbeat", lambda *a: "nothing new")
     return s, open_db(s.common.db_path), state
 
 
@@ -129,7 +131,8 @@ def test_a_never_word_hides_a_listing_and_a_sample_marks_nothing(env):
 
 def test_only_a_well_formed_answer_is_a_verdict():
     assert judge.verdict({"like": 3, "reason": "x"}) == (3, "x")
-    for bad in (None, {}, {"like": True}, {"like": 4}, {"like": "2"}, [1]):
+    shapes = ({"like": 3}, {"like": 3, "reason": ["x"]}, {"like": 3, "reason": "x", "more": 1})
+    for bad in (None, {}, {"like": True}, {"like": 4}, {"like": "2"}, [1], *shapes):
         assert judge.verdict(bad) is None
 
 
