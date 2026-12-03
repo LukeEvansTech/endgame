@@ -31,6 +31,9 @@ def item(key, name=""):
     return collect.Item(key, name or f"Item {key}", f"https://shop.example/{key}", "10.00 USD")
 
 
+BASE = "https://endgame.example.test"
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     for name in [n for n in os.environ if n.startswith("ENDGAME_")]:
@@ -119,7 +122,7 @@ def test_a_never_word_hides_a_listing_and_a_sample_marks_nothing(env):
     assert state["sent"] == []
     sweep.run(db, s)
     assert subject(state) == ["Endgame: 0 for you, 1 other new"]
-    client = TestClient(create_app(s, db))
+    client = TestClient(create_app(s, db), base_url=BASE)
     assert "Big deskmat" not in client.get("/new").text
     assert "Deskmats are not the word" in client.get("/new").text
 
@@ -137,7 +140,7 @@ def test_the_collection_loads_and_its_pages_show_it(env):
         collection.replace(db, [{"id": "K1"}])
     assert db.one("SELECT COUNT(*) n FROM collection")["n"] == 3  # a bad file replaces nothing
     assert collection.owned(db) == {"keyboard": ["Board One"], "keycaps": ["GMK Made Up"]}
-    client = TestClient(create_app(s, db))
+    client = TestClient(create_app(s, db), base_url=BASE)
     home = client.get("/").text
     assert "Board One" in home and "£400" in home and "2 with no price" in home
     assert "Sold Board" not in client.get("/?show=have").text
@@ -154,7 +157,7 @@ def test_the_collection_loads_and_its_pages_show_it(env):
 def test_pages_health_and_metrics(env):
     s, db, _ = env
     sweep.run(db, s)
-    client = TestClient(create_app(s, db))
+    client = TestClient(create_app(s, db), base_url=BASE)
     for path in ("/", "/orders", "/new", "/likes", "/log"):
         assert client.get(path).status_code == 200
     assert client.get("/health").json()["ok"] is True
@@ -169,7 +172,7 @@ def test_pages_and_mail_use_the_shared_design_and_load_nothing_from_elsewhere(en
     sweep.run(db, s)
     state["shop"].append(item("3"))
     sweep.run(db, s)
-    client = TestClient(create_app(s, db))
+    client = TestClient(create_app(s, db), base_url=BASE)
     home = client.get("/").text
     assert 'data-app="endgame"' in home
     assert "//fonts." not in home and "cdn" not in home.lower()
@@ -188,7 +191,7 @@ def jpeg() -> bytes:
 def test_a_piece_has_a_page_and_a_photo_that_a_reload_keeps(env):
     s, db, _ = env
     collection.replace(db, RECORDS)
-    client = TestClient(create_app(s, db))
+    client = TestClient(create_app(s, db), base_url=BASE)
     first = RECORDS[0]["id"]
     assert "No photo yet" in client.get("/").text
     assert RECORDS[0]["item"] in client.get(f"/item/{first}").text
@@ -212,7 +215,7 @@ def test_photo_links_must_be_https_and_a_write_from_another_site_is_refused(env)
     assert collection.photo_links(db, {"K1": "https://img.example.test/a.jpg"}) == 0
     with pytest.raises(ValueError):
         collection.photo_links(db, {"K1": "http://img.example.test/a.jpg"})
-    client = TestClient(create_app(s, db))
+    client = TestClient(create_app(s, db), base_url=BASE)
     data = {"notes": "x", "never": "", "was": sweep.likes_version({})}
     assert (
         client.post("/likes", data=data, headers={"Origin": "https://evil.example"}).status_code
@@ -222,9 +225,10 @@ def test_photo_links_must_be_https_and_a_write_from_another_site_is_refused(env)
         client.post("/likes", data=data, headers={"Sec-Fetch-Site": "cross-site"}).status_code
         == 403
     )
-    assert (
-        client.post("/likes", data=data, headers={"Origin": "http://testserver"}).status_code == 200
-    )
+    assert client.post("/likes", data=data, headers={"Origin": BASE}).status_code == 200
+    # A name that is not ours is refused outright; the probe path answers under any name.
+    assert TestClient(create_app(s, db)).get("/").status_code == 400
+    assert TestClient(create_app(s, db)).get("/health").status_code == 200
     assert sweep.likes(db)["notes"] == "x"
 
 
@@ -233,7 +237,7 @@ def test_with_the_watch_off_no_sweep_starts_and_the_pages_say_so(env, monkeypatc
     monkeypatch.setenv("ENDGAME_SCHEDULE", "off")
     off = config.load()
     monkeypatch.setattr(sweep, "run", lambda *a, **k: pytest.fail("a sweep started"))
-    client = TestClient(create_app(off, db, start_scheduler=True))
+    client = TestClient(create_app(off, db, start_scheduler=True), base_url=BASE)
     assert "The watch is off" in client.get("/log").text
     assert "Check the shops now" not in client.get("/log").text
     assert client.post("/sweep").status_code == 409

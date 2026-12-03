@@ -7,13 +7,12 @@ import datetime as dt
 import json
 import threading
 from pathlib import Path
-from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, images, metrics, runs, scheduler
+from fieldkit import design, guard, images, metrics, runs, scheduler
 from fieldkit.db import DB
 
 from . import collection, sweep
@@ -47,22 +46,15 @@ def gbp(value: float | None) -> str:
 
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
     db = opened or open_db(s.common.db_path)
-    app = FastAPI(title="endgame", docs_url=None, redoc_url=None)
+    # Every write is taken only from the app's own pages; the guard lets reads through.
+    app = FastAPI(
+        title="endgame", docs_url=None, redoc_url=None, dependencies=[Depends(guard.same_origin)]
+    )
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     design.mount(app)
 
-    @app.middleware("http")
-    async def same_origin(request: Request, call_next):
-        """A write is taken only from the app's own pages, not from a form on another site."""
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
-            site = request.headers.get("sec-fetch-site")
-            origin = request.headers.get("origin")
-            host = request.headers.get("host", "")
-            if (site and site not in ("same-origin", "none")) or (
-                origin and urlsplit(origin).netloc != host
-            ):
-                return PlainTextResponse("cross-site request refused", status_code=403)
-        return await call_next(request)
+    guard.warn_if_open(s.hosts)
+    app.add_middleware(guard.HostGuard, hosts=s.hosts)
 
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters.update(ago=ago, gbp=gbp)

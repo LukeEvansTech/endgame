@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from fieldkit import guard
 from fieldkit.config import Common, env_int, env_str
 
 
@@ -15,6 +16,8 @@ class Settings:
     schedule: str
     # Most new listings judged in one sweep; the rest stay new for the next one.
     judge_cap: int
+    # Hostnames the pages answer to: ENDGAME_ALLOWED_HOSTS and the public URL; None accepts any.
+    hosts: frozenset[str] | None
 
     @property
     def watch_on(self) -> bool:
@@ -28,10 +31,12 @@ class Settings:
 
 
 def load() -> Settings:
+    common = Common.load("ENDGAME")
     s = Settings(
-        common=Common.load("ENDGAME"),
+        common=common,
         schedule=env_str("ENDGAME_SCHEDULE", "0 7 * * *"),
         judge_cap=env_int("ENDGAME_JUDGE_CAP", 80),
+        hosts=guard.allowed_hosts(env_str("ENDGAME_ALLOWED_HOSTS"), common.public_url),
     )
     s.img_dir.mkdir(parents=True, exist_ok=True)
     return s
