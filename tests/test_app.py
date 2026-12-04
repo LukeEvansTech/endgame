@@ -3,6 +3,7 @@ the mail stubbed. Every record here is made up."""
 
 import io
 import os
+import secrets
 
 import pytest
 from endgame import collection, config, judge, sweep
@@ -244,3 +245,20 @@ def test_with_the_watch_off_no_sweep_starts_and_the_pages_say_so(env, monkeypatc
     assert "The watch is off" in client.get("/log").text
     assert "Check the shops now" not in client.get("/log").text
     assert client.post("/sweep").status_code == 409
+
+
+def test_sign_out_shows_only_when_set_and_no_page_shows_a_credential(env, monkeypatch):
+    _, db, _ = env
+    key, password = secrets.token_hex(12), secrets.token_hex(12)
+    monkeypatch.setenv("ENDGAME_LLM_KEY", key)
+    monkeypatch.setenv("APPRISE_URLS", f"json://user:{password}@notify.example.test")
+    monkeypatch.setenv("ENDGAME_LLM_URL", f"https://llm.example.test/v1/{key}")
+    plain = TestClient(create_app(config.load(), db), base_url=BASE)
+    assert "Sign out" not in plain.get("/").text
+    monkeypatch.setenv("ENDGAME_SIGN_OUT_URL", "/oauth2/logout")
+    collection.replace(db, RECORDS)
+    client = TestClient(create_app(config.load(), db), base_url=BASE)
+    assert '<a href="/oauth2/logout">Sign out</a>' in client.get("/").text
+    for path in ("/", "/orders", "/new", "/likes", "/log", "/item/K1", "/metrics", "/health"):
+        body = client.get(path).text
+        assert key not in body and password not in body, path

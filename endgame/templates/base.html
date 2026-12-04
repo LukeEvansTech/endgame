@@ -17,6 +17,7 @@
       <a href="/new" {% if nav == 'new' %}aria-current="page"{% endif %}>New</a>
       <a href="/likes" {% if nav == 'likes' %}aria-current="page"{% endif %}>Likes</a>
       <a href="/log" {% if nav == 'log' %}aria-current="page"{% endif %}>Log</a>
+      {% if sign_out_url %}<a href="{{ sign_out_url }}">Sign out</a>{% endif %}
     </nav>
   </header>
   <main class="container">
