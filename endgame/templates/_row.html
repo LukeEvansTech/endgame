@@ -1,0 +1,17 @@
+{% macro row(i) -%}
+<li class="row is-{{ i.group }}">
+  <a class="row-link" href="/item/{{ i.id }}">
+    <span class="code">{{ i.id }}</span>
+    <span class="what">
+      <span class="t">{{ i.item }}{% if i.variant %} · {{ i.variant }}{% endif %}</span>
+      <span class="sub">{{ [i.category, i.maker] | select | join(' · ') }}</span>
+    </span>
+    <span class="who">
+      <span>{{ i.vendor or 'Seller not known' }}{% if i.order_ref %} · {{ i.order_ref }}{% endif %}</span>
+      <span class="sub">{{ i.bought or 'No date' }}{% if i.projected_ship %} · ships {{ i.projected_ship }}{% endif %}</span>
+    </span>
+    <span class="price">{{ i.gbp_paid | gbp }}{% if i.gbp_is_estimate %}<span class="sub"> est.</span>{% endif %}</span>
+    <span class="st">{{ i.state }}</span>
+  </a>
+</li>
+{%- endmacro %}

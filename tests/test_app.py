@@ -1,0 +1,246 @@
+"""The behaviours every collector keeps, and this app's own, with the shops, the model and
+the mail stubbed. Every record here is made up."""
+
+import io
+import os
+
+import pytest
+from endgame import collection, config, judge, sweep
+from endgame.db import open_db
+from endgame.web import create_app
+from fastapi.testclient import TestClient
+from fieldkit import collect, runs
+from PIL import Image
+
+RECORDS = [
+    {
+        "id": "K1",
+        "item": "Board One",
+        "category": "keyboard",
+        "vendor": "Shop",
+        "date": "2024-01-02",
+    }
+    | {"gbp_paid": 400, "state": "received"},
+    {"id": "K2", "item": "GMK Made Up", "category": "keycaps", "order_ref": "#77"}
+    | {"gbp_paid": "Infinity", "state": "chase: not shipped", "projected_ship": "Q1 2027"},
+    {"id": "K3", "item": "Sold Board", "category": "keyboard", "state": "refunded"},
+]
+
+
+def item(key, name=""):
+    return collect.Item(key, name or f"Item {key}", f"https://shop.example/{key}", "10.00 USD")
+
+
+BASE = "https://endgame.example.test"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    for name in [n for n in os.environ if n.startswith("ENDGAME_")]:
+        monkeypatch.delenv(name)  # a setting from the shell must not reach a test
+    monkeypatch.setenv("ENDGAME_DATA", str(tmp_path))
+    monkeypatch.setenv("ENDGAME_PUBLIC_URL", "https://endgame.example.test")
+    monkeypatch.setenv("ENDGAME_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("ENDGAME_MAIL_FROM", "noreply@example.test")
+    monkeypatch.setenv("ENDGAME_MAIL_TO", "me@example.test")
+    monkeypatch.setenv("ENDGAME_LLM_URL", "https://llm.example.test")
+    monkeypatch.setenv("ENDGAME_LLM_KEY", "k")
+    s = config.load()
+    state = {"shop": [item("1"), item("2")], "mail": "sent", "sent": [], "like": {}}
+
+    def jobs():
+        def read():
+            if state["shop"] is None:
+                raise TimeoutError("shop down")
+            return list(state["shop"])
+
+        return [("Shop", read)]
+
+    def send(*args):
+        if state["mail"] == "sent":
+            state["sent"].append(args[4])  # the subject
+            state["html"] = args[5]
+        return state["mail"]
+
+    def listing(_db, _model, _owned, _notes, told, _photo):
+        return state["like"].get(told["name"])
+
+    monkeypatch.setattr(sweep.sources, "jobs", jobs)
+    monkeypatch.setattr(sweep.mail, "send", send)
+    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: "off")
+    monkeypatch.setattr(sweep.judge, "listing", listing)
+    monkeypatch.setattr(sweep.images, "download", lambda *a, **k: "")
+    # The weekly mail goes on Mondays only; without this, mail counts depend on the day.
+    monkeypatch.setattr(sweep, "heartbeat", lambda *a: "nothing new")
+    return s, open_db(s.common.db_path), state
+
+
+def subject(state):
+    return [x.split(" (")[0] for x in state["sent"]]
+
+
+def test_the_first_sweep_is_a_baseline_and_new_listings_are_mailed_once(env):
+    s, db, state = env
+    sweep.run(db, s)
+    assert state["sent"] == []
+    state["shop"] = [item("1"), item("2"), item("3", "GMK New"), item("4")]
+    state["like"] = {"GMK New": (3, "a GMK set")}
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 for you, 1 other new"]
+    assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 2
+
+
+def test_a_failed_send_leaves_the_listing_new(env):
+    s, db, state = env
+    sweep.run(db, s)
+    state["shop"], state["mail"] = [item("1"), item("3")], "failed: SMTPConnectError"
+    run_id = sweep.run(db, s)
+    assert db.one("SELECT alerts FROM runs WHERE id = ?", run_id)["alerts"].startswith("failed")
+    assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 0
+    state["mail"] = "sent"
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 0 for you, 1 other new"]
+
+
+def test_a_failed_source_is_not_a_success_and_retires_nothing(env):
+    s, db, state = env
+    sweep.run(db, s)
+    before = runs.last_success(db)
+    state["shop"] = None
+    run_id = sweep.run(db, s)
+    assert db.one("SELECT status FROM runs WHERE id = ?", run_id)["status"] == "failed"
+    assert runs.coverage(db, run_id) == ["Shop: FAILED (TimeoutError)"]
+    assert runs.last_success(db) == before
+    assert db.one("SELECT COUNT(*) n FROM listings")["n"] == 2
+
+
+def test_a_never_word_hides_a_listing_and_a_sample_marks_nothing(env):
+    s, db, state = env
+    db.put(sweep.LIKES, {"notes": "", "never": ["Deskmat"]})
+    sweep.run(db, s)
+    state["shop"] = [item("5", "Big deskmat"), item("6", "Deskmats are not the word")]
+    sweep.run(db, s, sample=2)
+    assert state["sent"] == []
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 0 for you, 1 other new"]
+    client = TestClient(create_app(s, db), base_url=BASE)
+    assert "Big deskmat" not in client.get("/new").text
+    assert "Deskmats are not the word" in client.get("/new").text
+
+
+def test_only_a_well_formed_answer_is_a_verdict():
+    assert judge.verdict({"like": 3, "reason": "x"}) == (3, "x")
+    shapes = ({"like": 3}, {"like": 3, "reason": ["x"]}, {"like": 3, "reason": "x", "more": 1})
+    for bad in (None, {}, {"like": True}, {"like": 4}, {"like": "2"}, [1], *shapes):
+        assert judge.verdict(bad) is None
+
+
+def test_the_collection_loads_and_its_pages_show_it(env):
+    s, db, _ = env
+    assert collection.replace(db, RECORDS) == 3
+    with pytest.raises(ValueError):
+        collection.replace(db, [{"id": "K1"}])
+    assert db.one("SELECT COUNT(*) n FROM collection")["n"] == 3  # a bad file replaces nothing
+    assert collection.owned(db) == {"keyboard": ["Board One"], "keycaps": ["GMK Made Up"]}
+    client = TestClient(create_app(s, db), base_url=BASE)
+    home = client.get("/").text
+    assert "Board One" in home and "£400" in home and "2 with no price" in home
+    assert "Sold Board" not in client.get("/?show=have").text
+    orders = client.get("/orders").text
+    assert "GMK Made Up" in orders and "#77" in orders and "Q1 2027" in orders
+    assert "Board One" not in orders
+    was = sweep.likes_version({})
+    form = {"notes": "GMK", "never": "a, b", "was": was}
+    assert client.post("/likes", data=form).status_code == 200
+    assert client.post("/likes", data=form | {"notes": "late"}).status_code == 409  # a stale form
+    assert sweep.likes(db) == {"notes": "GMK", "never": ["a", "b"]}
+
+
+def test_pages_health_and_metrics(env):
+    s, db, _ = env
+    sweep.run(db, s)
+    client = TestClient(create_app(s, db), base_url=BASE)
+    for path in ("/", "/orders", "/new", "/likes", "/log"):
+        assert client.get(path).status_code == 200
+    assert client.get("/health").json()["ok"] is True
+    body = client.get("/metrics").text
+    assert "endgame_listings 2" in body
+    assert "endgame_last_success_timestamp_seconds 0" not in body
+    assert client.get("/img/..%2Fendgame.db").status_code == 404
+
+
+def test_pages_and_mail_use_the_shared_design_and_load_nothing_from_elsewhere(env):
+    s, db, state = env
+    sweep.run(db, s)
+    state["shop"].append(item("3"))
+    sweep.run(db, s)
+    client = TestClient(create_app(s, db), base_url=BASE)
+    home = client.get("/").text
+    assert 'data-app="endgame"' in home
+    assert "//fonts." not in home and "cdn" not in home.lower()
+    assert client.get("/design/app.css").status_code == 200
+    assert client.get("/design/icons/endgame.svg").status_code == 200
+    assert "prefers-color-scheme: dark" in state["html"]  # the shared frame's dark colours
+    assert "Item 3" in state["html"]
+
+
+def jpeg() -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (40, 30), "navy").save(out, "JPEG")
+    return out.getvalue()
+
+
+def test_a_piece_has_a_page_and_a_photo_that_a_reload_keeps(env):
+    s, db, _ = env
+    collection.replace(db, RECORDS)
+    client = TestClient(create_app(s, db), base_url=BASE)
+    first = RECORDS[0]["id"]
+    assert "No photo yet" in client.get("/").text
+    assert RECORDS[0]["item"] in client.get(f"/item/{first}").text
+    assert client.get("/item/nope").status_code == 404
+    bad = client.post(f"/item/{first}/photo", files={"file": ("a.jpg", b"not a photo")})
+    assert bad.status_code == 400
+    ok = client.post(
+        f"/item/{first}/photo", files={"file": ("a.jpg", jpeg())}, follow_redirects=False
+    )
+    assert ok.status_code == 303
+    name = db.one("SELECT photo FROM piece_photos WHERE id = ?", first)["photo"]
+    assert client.get(f"/img/{name}").status_code == 200
+    collection.replace(db, RECORDS)  # the records are reloaded; the photo stays
+    assert f"/img/{name}" in client.get("/").text
+
+
+def test_photo_links_must_be_https_and_a_write_from_another_site_is_refused(env):
+    s, db, _ = env
+    collection.replace(db, RECORDS)
+    assert collection.photo_links(db, {"K1": "https://img.example.test/a.jpg"}) == 1
+    assert collection.photo_links(db, {"K1": "https://img.example.test/a.jpg"}) == 0
+    with pytest.raises(ValueError):
+        collection.photo_links(db, {"K1": "http://img.example.test/a.jpg"})
+    client = TestClient(create_app(s, db), base_url=BASE)
+    data = {"notes": "x", "never": "", "was": sweep.likes_version({})}
+    assert (
+        client.post("/likes", data=data, headers={"Origin": "https://evil.example"}).status_code
+        == 403
+    )
+    assert (
+        client.post("/likes", data=data, headers={"Sec-Fetch-Site": "cross-site"}).status_code
+        == 403
+    )
+    assert client.post("/likes", data=data, headers={"Origin": BASE}).status_code == 200
+    # A name that is not ours is refused outright; the probe path answers under any name.
+    assert TestClient(create_app(s, db)).get("/").status_code == 400
+    assert TestClient(create_app(s, db)).get("/health").status_code == 200
+    assert sweep.likes(db)["notes"] == "x"
+
+
+def test_with_the_watch_off_no_sweep_starts_and_the_pages_say_so(env, monkeypatch):
+    _, db, _ = env
+    monkeypatch.setenv("ENDGAME_SCHEDULE", "off")
+    off = config.load()
+    monkeypatch.setattr(sweep, "run", lambda *a, **k: pytest.fail("a sweep started"))
+    client = TestClient(create_app(off, db, start_scheduler=True), base_url=BASE)
+    assert "The watch is off" in client.get("/log").text
+    assert "Check the shops now" not in client.get("/log").text
+    assert client.post("/sweep").status_code == 409

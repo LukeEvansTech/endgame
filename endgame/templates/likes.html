@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Likes · Endgame{% endblock %}
+{% block main %}
+{% if saved %}<p class="status"><span><i class="dot ok"></i>Saved. The next sweep ranks new listings against these.</span></p>{% endif %}
+<form class="likes" method="post" action="/likes">
+  <input type="hidden" name="was" value="{{ was }}">
+  <h2 class="rule-head"><span>Notes for the judge</span></h2>
+  <label class="field"><span>In your own words: what you buy and what you do not. New listings are ranked against these and against the collection.</span>
+    <textarea class="input" name="notes" rows="8">{{ p.notes }}</textarea></label>
+  <h2 class="rule-head"><span>Never</span></h2>
+  <label class="field"><span>Words that hide a listing when its title or tags carry one, separated by commas</span>
+    <textarea class="input" name="never" rows="2">{{ p.never | join(', ') }}</textarea></label>
+  <button class="btn primary" type="submit">Save</button>
+</form>
+{% endblock %}

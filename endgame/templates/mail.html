@@ -1,0 +1,30 @@
+{% import "fieldkit_mail.html" as m %}
+{% call m.frame(d, title, heading, summary, date, icon) %}
+  {% for n in notes %}{{ m.note(d, n, "warn") }}{% endfor %}
+  {% for r in picks %}
+    {{ m.item(d, r.name, r.url, src(r.photo), r.price, r.source, "Open listing", r.reason, "ok", true) }}
+  {% endfor %}
+  {% if rest %}
+  {{ m.section(d, "Everything else new") }}
+  <tr>
+    <td style="padding:8px 14px 0">
+      <table width="100%" cellspacing="0" cellpadding="0" role="presentation">
+        {% for pair in rest | batch(2) %}
+        <tr>
+          {% for r in pair %}
+          <td width="50%" valign="top" style="padding:6px">
+            <a href="{{ r.url }}" class="fk-ink" style="text-decoration:none;color:{{ d.light.ink }}">
+              {% if src(r.photo) %}<img src="{{ src(r.photo) }}" width="266" alt="" class="fk-well" style="width:100%;display:block;border-radius:6px;background:{{ d.light.well }}" />{% endif %}
+              <div style="font-size:14px;line-height:1.3;margin-top:6px;font-weight:600">{{ r.name }}</div>
+            </a>
+            <div class="fk-muted" style="font-size:13px;color:{{ d.light.muted }}">{{ [r.source, r.price] | select | join(' · ') }}</div>
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </table>
+    </td>
+  </tr>
+  {% endif %}
+  {{ m.end(d, coverage, web[0], web[1]) }}
+{% endcall %}

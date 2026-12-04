@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-app="endgame">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}Endgame{% endblock %}</title>
+  <link rel="icon" href="/design/icons/endgame-favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/design/app.css?v={{ version }}">
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+</head>
+<body>
+  <header class="top">
+    <a class="mark" href="/" aria-label="Home"><img class="icon" src="/design/icons/endgame.svg" alt="" width="28" height="28">Endgame</a>
+    <nav class="tabs" aria-label="Pages">
+      <a href="/" {% if nav == 'shelf' %}aria-current="page"{% endif %}>Collection</a>
+      <a href="/orders" {% if nav == 'orders' %}aria-current="page"{% endif %}>On order{% if open_count %} <b class="n">{{ open_count }}</b>{% endif %}</a>
+      <a href="/new" {% if nav == 'new' %}aria-current="page"{% endif %}>New</a>
+      <a href="/likes" {% if nav == 'likes' %}aria-current="page"{% endif %}>Likes</a>
+      <a href="/log" {% if nav == 'log' %}aria-current="page"{% endif %}>Log</a>
+    </nav>
+  </header>
+  <main class="container">
+    <p class="status">
+      {% if not watch_on %}<span><i class="dot"></i>The watch for new listings is off</span>
+      {% elif running %}<span><i class="dot"></i>Sweeping now</span>
+      {% elif last_run %}<span><i class="dot {{ 'bad' if last_run.status == 'failed' or last_run.alerts.startswith('failed') else ('warn' if last_run.status == 'partial' else 'ok') }}"></i>Shops checked {{ last_run.finished | ago }}</span>
+      {% else %}<span><i class="dot warn"></i>Shops not checked yet</span>{% endif %}
+    </p>
+    {% block main %}{% endblock %}
+  </main>
+  <p class="foot">Endgame <span class="num">{{ version }}</span></p>
+</body>
+</html>

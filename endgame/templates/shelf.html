@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "_piece.html" import piece %}
+{% block title %}Collection · Endgame{% endblock %}
+{% block main %}
+{% if empty %}
+<div class="panel"><div class="state"><p class="muted">The collection has not been loaded yet. Load <code>collection.json</code> on the <a href="/log">Log</a> page.</p></div></div>
+{% else %}
+<div class="lead">
+  <p class="count"><b>{{ items | length }}</b><span>record{{ '' if items | length == 1 else 's' }}<br>{{ total | gbp }} paid{% if unpriced %}, {{ unpriced }} with no price on record{% endif %}</span></p>
+</div>
+<form class="filters" method="get" action="/">
+  <label><span>Show</span>
+    <select class="input" name="show">
+      <option value="">Everything</option>
+      {% for k, v in groups.items() %}<option value="{{ k }}" {{ 'selected' if f.show == k }}>{{ v }}</option>{% endfor %}
+    </select></label>
+  <label><span>Kind</span>
+    <select class="input" name="category">
+      <option value="">All</option>
+      {% for x in categories %}<option {{ 'selected' if f.category == x }}>{{ x }}</option>{% endfor %}
+    </select></label>
+  <label><span>Seller</span>
+    <select class="input" name="vendor">
+      <option value="">All</option>
+      {% for x in vendors %}<option {{ 'selected' if f.vendor == x }}>{{ x }}</option>{% endfor %}
+    </select></label>
+  <label class="grow"><span>Find</span>
+    <input class="input" type="search" name="q" value="{{ f.q }}" placeholder="Name, maker, order number"></label>
+  <button class="btn" type="submit">Apply</button>
+</form>
+{% if items %}
+<ul class="grid grid-big">{% for i in items %}{{ piece(i) }}{% endfor %}</ul>
+{% else %}
+<div class="panel"><div class="state"><p class="muted">Nothing matches these filters. <a href="/">Clear them</a>.</p></div></div>
+{% endif %}
+<script>
+  for (const s of document.querySelectorAll('.filters select')) s.addEventListener('change', () => s.form.submit());
+</script>
+{% endif %}
+{% endblock %}

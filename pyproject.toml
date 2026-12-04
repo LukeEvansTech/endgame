@@ -1,0 +1,9 @@
+[project]
+name = "endgame"
+version = "0.1.0"
+description = "Keyboard and keycap collection, and a watch for new releases"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
