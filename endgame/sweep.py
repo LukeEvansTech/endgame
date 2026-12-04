@@ -107,6 +107,8 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
     asked = 0
     for i in new:
         r = dict(db.one("SELECT * FROM listings WHERE source = ? AND key = ?", i.source, i.key))
+        # Hidden for good once the sweep succeeds: a Never word removed later applies to
+        # listings from then on, since an old one would be shown without a verdict.
         if unwanted(i.name, i.tags, mine["never"]):
             db.run("UPDATE listings SET dropped = 1, judged = ? WHERE id = ?", runs.now(), r["id"])
             continue

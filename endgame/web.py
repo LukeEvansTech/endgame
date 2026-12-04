@@ -106,8 +106,10 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     @app.get("/new", response_class=HTMLResponse)
     def new(request: Request):
         shown = db.all(
+            # A month, not a count: the mail sends a burst's overflow here, all of it.
             "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0"
-            " ORDER BY first_seen DESC, liked DESC, name LIMIT 300"
+            " AND first_seen >= datetime('now', '-30 days')"
+            " ORDER BY first_seen DESC, liked DESC, name"
         )
         return page(
             request,
@@ -119,12 +121,13 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     @app.get("/likes", response_class=HTMLResponse)
     def likes_page(request: Request, saved: str = ""):
+        stored = db.get(sweep.LIKES, {})  # one read: the form and its version must agree
         return page(
             request,
             "likes.html",
             "likes",
-            p=sweep.likes(db),
-            was=sweep.likes_version(db.get(sweep.LIKES, {})),
+            p=sweep.likes_from(stored),
+            was=sweep.likes_version(stored),
             saved=saved,
         )
 
