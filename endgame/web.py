@@ -65,6 +65,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             "version": s.common.version,
             "running": sweep.BUSY.is_set(),
             "watch_on": s.watch_on,
+            "sign_out_url": s.common.sign_out_url,
             "last_run": db.one("SELECT * FROM runs WHERE finished IS NOT NULL ORDER BY id DESC"),
             "open_count": len(collection.find(db, show="open")),
         }
