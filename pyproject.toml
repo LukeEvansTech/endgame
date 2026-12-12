@@ -1,6 +1,6 @@
 [project]
 name = "endgame"
-version = "0.2.0"
+version = "0.3.0"
 description = "Keyboard and keycap collection, and a watch for new releases"
 requires-python = ">=3.12"
 

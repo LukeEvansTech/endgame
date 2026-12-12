@@ -1,0 +1,59 @@
+{
+  "name": "endgame",
+  "version": "0.0.0-dev",
+  "api": 1,
+  "running": false,
+  "last_run": {
+    "id": 1,
+    "trigger": "schedule",
+    "started_at": "2026-12-12T14:35:27Z",
+    "finished_at": "2026-12-12T14:35:27Z",
+    "status": "success",
+    "listings": 2,
+    "alerts": "sent",
+    "error": null,
+    "sources": [
+      {
+        "name": "Sample Keys",
+        "count": 2,
+        "error": null,
+        "seconds": 1.5,
+        "partial": false
+      }
+    ],
+    "state_label": "Succeeded",
+    "tone": "ok",
+    "summary": "2 listings read."
+  },
+  "last_success_at": "2026-12-12T14:35:27Z",
+  "next_run_at": "2026-12-13T07:00:00Z",
+  "title": "Last run succeeded",
+  "tone": "ok",
+  "note": null,
+  "lines": [
+    {
+      "label": "Last run",
+      "value": "Succeeded",
+      "at": "2026-12-12T14:35:27Z",
+      "tone": "ok"
+    },
+    {
+      "label": "Last success",
+      "value": null,
+      "at": "2026-12-12T14:35:27Z",
+      "tone": "plain"
+    },
+    {
+      "label": "Next run",
+      "value": null,
+      "at": "2026-12-13T07:00:00Z",
+      "tone": "plain"
+    },
+    {
+      "label": "Version",
+      "value": "0.0.0-dev",
+      "at": null,
+      "tone": "plain"
+    }
+  ]
+}

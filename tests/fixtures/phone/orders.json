@@ -1,0 +1,40 @@
+{
+  "count": 2,
+  "paid": "£145.50",
+  "groups": [
+    {
+      "state": "chase: not shipped",
+      "items": [
+        {
+          "id": "K3",
+          "item": "Linear Sample switches",
+          "line": "switches",
+          "seller": "Sample Keys",
+          "bought": "No date",
+          "paid": "–",
+          "state": "chase: not shipped",
+          "tone": "warn",
+          "photo": null,
+          "ships": ""
+        }
+      ]
+    },
+    {
+      "state": "group buy: in production",
+      "items": [
+        {
+          "id": "K2",
+          "item": "GMK Made Up",
+          "line": "keycaps",
+          "seller": "Example Caps",
+          "bought": "2025-12-20",
+          "paid": "£145.50 est.",
+          "state": "group buy: in production",
+          "tone": "warn",
+          "photo": null,
+          "ships": "Q1 2027"
+        }
+      ]
+    }
+  ]
+}

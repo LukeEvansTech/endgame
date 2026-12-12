@@ -1,0 +1,53 @@
+{
+  "id": "K2",
+  "item": "GMK Made Up",
+  "line": "keycaps",
+  "seller": "Example Caps",
+  "bought": "2025-12-20",
+  "paid": "£145.50 est.",
+  "state": "group buy: in production",
+  "tone": "warn",
+  "photo": null,
+  "facts": [
+    {
+      "label": "Record",
+      "value": "K2"
+    },
+    {
+      "label": "Kind",
+      "value": "keycaps"
+    },
+    {
+      "label": "Variant",
+      "value": "Not set"
+    },
+    {
+      "label": "Maker",
+      "value": "Not set"
+    },
+    {
+      "label": "Seller",
+      "value": "Example Caps"
+    },
+    {
+      "label": "Order",
+      "value": "#77"
+    },
+    {
+      "label": "Bought",
+      "value": "2025-12-20"
+    },
+    {
+      "label": "Paid",
+      "value": "£145.50 (estimate)"
+    },
+    {
+      "label": "Seller says",
+      "value": "Moulds are being made."
+    },
+    {
+      "label": "Ships",
+      "value": "Q1 2027"
+    }
+  ]
+}
