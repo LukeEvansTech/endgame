@@ -1,0 +1,47 @@
+{
+  "groups": [
+    {
+      "key": "picks",
+      "word": "For you",
+      "items": [
+        {
+          "id": 1,
+          "name": "GMK Invented R2",
+          "source": "Sample Keys",
+          "url": "https://shop.example/a",
+          "price": "£120.00",
+          "reason": "a GMK set",
+          "photo": null,
+          "first_seen": "2026-01-02T07:00:00Z"
+        }
+      ]
+    },
+    {
+      "key": "other",
+      "word": "Other new listings",
+      "items": [
+        {
+          "id": 2,
+          "name": "Board Two",
+          "source": "Sample Keys",
+          "url": "https://shop.example/b",
+          "price": "No price shown",
+          "reason": "",
+          "photo": null,
+          "first_seen": "2026-01-02T07:00:00Z"
+        },
+        {
+          "id": 3,
+          "name": "Odd link",
+          "source": "Example Caps",
+          "url": "",
+          "price": "$40",
+          "reason": "",
+          "photo": null,
+          "first_seen": "2026-01-02T07:00:00Z"
+        }
+      ]
+    }
+  ],
+  "note": "No new listings to show yet. A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new."
+}

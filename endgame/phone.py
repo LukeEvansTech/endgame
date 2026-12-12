@@ -1,0 +1,180 @@
+"""The phone's JSON under /api/v1: what the pages show, in the pages' words. It changes
+nothing here: the one write is fieldkit's own, a phone adding or removing itself for alerts
+(``/api/v1/devices/{token}``). Sign-in is the gateway's, as for the pages. Photos are the pages' own ``/img/<name>``,
+sent as paths on this server."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fieldkit import api, scheduler
+from fieldkit.db import DB
+
+from . import collection
+from .config import Settings
+
+NEW_GROUPS = {"picks": "For you", "other": "Other new listings"}
+NO_LISTINGS = (
+    "No new listings to show yet. A shop's first read is a baseline, so listings appear from"
+    " the first sweep after it that finds something new."
+)
+WATCH_OFF = "The watch for new listings is off, so no shop is being read."
+
+
+def gbp(value: float | None) -> str:
+    if value is None:
+        return "–"
+    return f"£{value:,.0f}" if value == int(value) else f"£{value:,.2f}"
+
+
+def paid(i: dict) -> str:
+    return gbp(i["gbp_paid"]) + (" est." if i["gbp_is_estimate"] else "")
+
+
+def total(items: list[dict]) -> tuple[str, str]:
+    """What was paid for ``items``, and a note on the ones with no price."""
+    unpriced = sum(1 for i in items if i["gbp_paid"] is None)
+    note = f"{unpriced} with no price on record" if unpriced else ""
+    return gbp(sum(i["gbp_paid"] or 0 for i in items)), note
+
+
+def photo(name: str) -> str | None:
+    return f"/img/{name}" if name else None
+
+
+def piece(i: dict) -> dict[str, Any]:
+    return {
+        "id": i["id"],
+        "item": i["item"],
+        "line": " · ".join(x for x in (i["category"], i["maker"], i["variant"]) if x),
+        "seller": i["vendor"] or "Seller not known",
+        "bought": i["bought"] or "No date",
+        "paid": paid(i),
+        "state": i["state"],
+        "tone": "warn" if i["group"] == "open" else "plain",
+        "photo": photo(i["photo"]),
+    }
+
+
+def facts(i: dict) -> list[dict[str, str]]:
+    """The piece page's facts, worded as that page words them."""
+    rows = [
+        ("Record", i["id"]),
+        ("Kind", i["category"] or "Not set"),
+        ("Variant", i["variant"] or "Not set"),
+        ("Maker", i["maker"] or "Not set"),
+        ("Seller", i["vendor"] or "Not known"),
+        ("Order", i["order_ref"] or "No reference"),
+        ("Bought", i["bought"] or "No date"),
+        ("Paid", gbp(i["gbp_paid"]) + (" (estimate)" if i["gbp_is_estimate"] else "")),
+        ("Seller says", i["seller_status"] or "Nothing on record"),
+        ("Ships", i["projected_ship"] or "No estimate on record"),
+    ]
+    return [{"label": k, "value": v} for k, v in rows]
+
+
+def listing(r: Any) -> dict[str, Any]:
+    return {
+        "id": r["id"],
+        "name": r["name"],
+        "source": r["source"],
+        # Shop text is data: only a web address is sent as something to open.
+        "url": r["url"] if r["url"].startswith(("https://", "http://")) else "",
+        "price": r["price"] or "No price shown",
+        "reason": r["reason"],
+        "first_seen": api.iso(r["first_seen"]),
+        "photo": photo(r["photo"]),
+    }
+
+
+def choices(first: str, values: list[tuple[str, str]]) -> list[dict[str, str]]:
+    return [{"value": v, "word": w} for v, w in [("", first), *values]]
+
+
+def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
+    api.mount(
+        app,
+        name="endgame",
+        version=s.common.version,
+        db=db,
+        next_run=lambda: (
+            scheduler.next_time(s.schedule, s.common.timezone) if s.watch_on else None
+        ),
+        delivered=delivered,
+    )
+
+    @app.get("/api/v1/shelf")
+    def shelf(show: str = "", category: str = "", vendor: str = "", q: str = "") -> dict:
+        everything = collection.find(db)
+        items = collection.find(db, show, category, vendor, q.strip())
+        figure, note = total(items)
+        return {
+            "loaded": bool(everything),
+            "pieces": len(items),
+            "paid": figure,
+            "paid_note": note,
+            "filters": {
+                "show": choices("Everything", list(collection.GROUPS.items())),
+                "category": choices(
+                    "All",
+                    [(x, x) for x in sorted({i["category"] for i in everything} - {""})],
+                ),
+                "vendor": choices(
+                    "All",
+                    [(x, x) for x in sorted({i["vendor"] for i in everything} - {""})],
+                ),
+            },
+        }
+
+    @app.get("/api/v1/collection")
+    def pieces(
+        request: Request,
+        show: str = "",
+        category: str = "",
+        vendor: str = "",
+        q: str = "",
+    ) -> dict[str, Any]:
+        page = api.page_number(request)
+        items = collection.find(db, show, category, vendor, q.strip())
+        start = (page - 1) * api.PER_PAGE
+        return api.paged([piece(i) for i in items[start : start + api.PER_PAGE]], page, len(items))
+
+    @app.get("/api/v1/collection/{piece_id}")
+    def one_piece(piece_id: str) -> dict[str, Any]:
+        found = [i for i in collection.find(db) if i["id"] == piece_id]
+        if not found:
+            raise api.Problem(404, "No piece by that record id.")
+        return piece(found[0]) | {"facts": facts(found[0])}
+
+    @app.get("/api/v1/orders")
+    def orders() -> dict[str, Any]:
+        """The On order page: what is not yet on the shelf, by state."""
+        items = collection.find(db, show="open")
+        by_state: dict[str, list[dict]] = {}
+        for i in sorted(items, key=lambda i: (i["state"], i["vendor"], i["bought"])):
+            by_state.setdefault(i["state"], []).append(piece(i) | {"ships": i["projected_ship"]})
+        figure, _ = total(items)
+        return {
+            "count": len(items),
+            "paid": figure,
+            "groups": [{"state": k, "items": v} for k, v in by_state.items()],
+        }
+
+    @app.get("/api/v1/new")
+    def new() -> dict[str, Any]:
+        """The New page: a month of judged listings, the picks first."""
+        shown = db.all(
+            "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0"
+            " AND first_seen >= datetime('now', '-30 days')"
+            " ORDER BY first_seen DESC, liked DESC, name"
+        )
+        parts = {
+            "picks": [listing(r) for r in shown if r["liked"] >= 2],
+            "other": [listing(r) for r in shown if r["liked"] < 2],
+        }
+        return {
+            "groups": [{"key": k, "word": w, "items": parts[k]} for k, w in NEW_GROUPS.items()],
+            # What to say when both parts are empty.
+            "note": NO_LISTINGS if s.watch_on else WATCH_OFF,
+        }

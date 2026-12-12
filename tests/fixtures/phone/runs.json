@@ -1,0 +1,30 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "trigger": "schedule",
+      "started_at": "2026-12-12T14:35:27Z",
+      "finished_at": "2026-12-12T14:35:27Z",
+      "status": "success",
+      "listings": 2,
+      "alerts": "sent",
+      "error": null,
+      "sources": [
+        {
+          "name": "Sample Keys",
+          "count": 2,
+          "error": null,
+          "seconds": 1.5,
+          "partial": false
+        }
+      ],
+      "state_label": "Succeeded",
+      "tone": "ok",
+      "summary": "2 listings read."
+    }
+  ],
+  "page": 1,
+  "pages": 1,
+  "per_page": 50,
+  "total": 1
+}

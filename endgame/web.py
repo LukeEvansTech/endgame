@@ -15,7 +15,7 @@ from fastapi.templating import Jinja2Templates
 from fieldkit import design, guard, images, metrics, runs, scheduler
 from fieldkit.db import DB
 
-from . import collection, sweep
+from . import collection, phone, sweep
 from .config import Settings
 from .db import open_db
 
@@ -38,12 +38,6 @@ def ago(stamp: str | None) -> str:
     return f"{mins // 1440} days ago"
 
 
-def gbp(value: float | None) -> str:
-    if value is None:
-        return "–"
-    return f"£{value:,.0f}" if value == int(value) else f"£{value:,.2f}"
-
-
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
     db = opened or open_db(s.common.db_path)
     # Every write is taken only from the app's own pages; the guard lets reads through.
@@ -57,7 +51,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     app.add_middleware(guard.HostGuard, hosts=s.hosts)
 
     tpl = Jinja2Templates(directory=HERE / "templates")
-    tpl.env.filters.update(ago=ago, gbp=gbp)
+    tpl.env.filters.update(ago=ago, gbp=phone.gbp)
 
     def page(request: Request, name: str, nav: str, **ctx):
         base = {
@@ -231,6 +225,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         lambda: runs.last_success(db, delivered),
         lambda: {"listings": db.one("SELECT COUNT(*) n FROM listings")["n"]},
     )
+    phone.mount(app, db, s, delivered)
 
     if start_scheduler:
         # Photos owed from a load that a restart cut short.

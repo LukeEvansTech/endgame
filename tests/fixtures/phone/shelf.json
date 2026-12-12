@@ -1,0 +1,58 @@
+{
+  "loaded": true,
+  "pieces": 4,
+  "paid": "£545.50",
+  "paid_note": "2 with no price on record",
+  "filters": {
+    "show": [
+      {
+        "value": "",
+        "word": "Everything"
+      },
+      {
+        "value": "open",
+        "word": "On order"
+      },
+      {
+        "value": "have",
+        "word": "On the shelf"
+      },
+      {
+        "value": "closed",
+        "word": "Cancelled, refunded or sold"
+      }
+    ],
+    "category": [
+      {
+        "value": "",
+        "word": "All"
+      },
+      {
+        "value": "keyboard",
+        "word": "keyboard"
+      },
+      {
+        "value": "keycaps",
+        "word": "keycaps"
+      },
+      {
+        "value": "switches",
+        "word": "switches"
+      }
+    ],
+    "vendor": [
+      {
+        "value": "",
+        "word": "All"
+      },
+      {
+        "value": "Example Caps",
+        "word": "Example Caps"
+      },
+      {
+        "value": "Sample Keys",
+        "word": "Sample Keys"
+      }
+    ]
+  }
+}

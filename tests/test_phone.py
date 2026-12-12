@@ -1,0 +1,159 @@
+"""The phone's JSON. ``tests/fixtures/phone/*.json`` are the exact answers to invented data; the
+phone app decodes copies of the same files. Every name, shop and price here is made up.
+
+``ENDGAME_WRITE_FIXTURES=1 python -m pytest tests/test_phone.py`` writes them again."""
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from endgame import collection, config, sweep
+from endgame.db import open_db
+from endgame.web import create_app
+from fastapi.testclient import TestClient
+from fieldkit import runs
+
+FIXTURES = Path(__file__).parent / "fixtures" / "phone"
+SEEN = "2026-01-02T07:00:00Z"  # stands in for a listing's first sight, which moves with the day
+RECORDS = [
+    {"id": "K1", "item": "Board One", "variant": "Navy, WKL", "category": "keyboard"}
+    | {"maker": "Example Works", "vendor": "Sample Keys", "order_ref": "SK-1001"}
+    | {"date": "2025-11-02", "gbp_paid": 400, "state": "received"},
+    {"id": "K2", "item": "GMK Made Up", "category": "keycaps", "vendor": "Example Caps"}
+    | {
+        "order_ref": "#77",
+        "date": "2025-12-20",
+        "gbp_paid": 145.5,
+        "gbp_is_estimate": True,
+    }
+    | {"state": "group buy: in production", "seller_status": "Moulds are being made."}
+    | {"projected_ship": "Q1 2027"},
+    {"id": "K3", "item": "Linear Sample switches", "category": "switches"}
+    | {"vendor": "Sample Keys", "state": "chase: not shipped"},
+    {"id": "K4", "item": "Sold Board", "category": "keyboard", "state": "refunded"},
+]
+LISTINGS = [
+    (
+        "Sample Keys",
+        "a",
+        "GMK Invented R2",
+        "https://shop.example/a",
+        "£120.00",
+        3,
+        "a GMK set",
+    ),
+    ("Sample Keys", "b", "Board Two", "https://shop.example/b", "", 1, ""),
+    ("Example Caps", "c", "Odd link", "javascript:alert(1)", "$40", 0, ""),
+]
+
+
+@pytest.fixture
+def phone(tmp_path, monkeypatch):
+    for name in [n for n in os.environ if n.startswith("ENDGAME_")]:
+        if name != "ENDGAME_WRITE_FIXTURES":
+            monkeypatch.delenv(name)  # a setting from the shell must not reach a test
+    monkeypatch.setenv("ENDGAME_DATA", str(tmp_path))
+    monkeypatch.setenv("ENDGAME_PUBLIC_URL", "https://endgame.example.test")
+    s = config.load()
+    db = open_db(s.common.db_path)
+    collection.replace(db, RECORDS)
+    collection.set_photo(db, "K1", "k1.jpg")
+    for source, key, name, url, price, liked, reason in LISTINGS:
+        db.run(
+            "INSERT INTO listings (source, key, name, url, price, first_seen, last_seen,"
+            " judged, liked, reason) VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'),"
+            " datetime('now'), ?, ?)",
+            *(source, key, name, url, price, liked, reason),
+        )
+    # A baseline's listing is never judged, so never shown.
+    db.run(
+        "INSERT INTO listings (source, key, name, url, first_seen, last_seen)"
+        " VALUES ('Sample Keys', 'z', 'Baseline', 'https://shop.example/z',"
+        " datetime('now'), datetime('now'))"
+    )
+    run_id = runs.start(db, "schedule")
+    runs.source(db, run_id, "Sample Keys", count=2, seconds=1.5)
+    runs.finish(db, run_id, alerts="sent")
+    return TestClient(create_app(s, db), base_url="https://endgame.example.test"), db
+
+
+def same(name, answer, check=True):
+    """``answer`` is the fixture ``name``; with ENDGAME_WRITE_FIXTURES set, it becomes it."""
+    path = FIXTURES / f"{name}.json"
+    if os.environ.get("ENDGAME_WRITE_FIXTURES"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(answer, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if check:
+        assert answer == json.loads(path.read_text(encoding="utf-8")), name
+
+
+def test_the_collection_reads_as_the_pages_show_it(phone):
+    client, _ = phone
+    shelf = client.get("/api/v1/shelf").json()
+    same("shelf", shelf)
+    assert (shelf["pieces"], shelf["paid"]) == (4, "£545.50")
+    assert shelf["paid_note"] == "2 with no price on record"
+    page = client.get("/api/v1/collection").json()
+    same("collection", page)
+    assert [i["id"] for i in page["items"]] == ["K2", "K1", "K3", "K4"]  # undated last
+    assert page["items"][0]["paid"] == "£145.50 est." and page["items"][0]["tone"] == "warn"
+    assert page["items"][1]["photo"] == "/img/k1.jpg"
+    found = client.get("/api/v1/collection?show=open&q=sample").json()
+    assert [i["id"] for i in found["items"]] == ["K3"]
+    assert client.get("/api/v1/shelf?show=open&q=sample").json()["pieces"] == 1
+    piece = client.get("/api/v1/collection/K2").json()
+    same("piece", piece)
+    assert {"label": "Ships", "value": "Q1 2027"} in piece["facts"]
+
+
+def test_orders_are_grouped_by_state(phone):
+    client, _ = phone
+    orders = client.get("/api/v1/orders").json()
+    same("orders", orders)
+    assert (orders["count"], orders["paid"]) == (2, "£145.50")
+    assert [g["state"] for g in orders["groups"]] == [
+        "chase: not shipped",
+        "group buy: in production",
+    ]
+
+
+def test_new_shows_judged_listings_and_only_web_links(phone):
+    client, db = phone
+    new = client.get("/api/v1/new").json()
+    for group in new["groups"]:
+        for item in group["items"]:
+            assert item.pop("first_seen").endswith("Z")
+            item["first_seen"] = SEEN
+    same("new", new)
+    picks, other = new["groups"]
+    assert [i["name"] for i in picks["items"]] == ["GMK Invented R2"]
+    assert {i["name"]: i["url"] for i in other["items"]} == {
+        "Board Two": "https://shop.example/b",
+        "Odd link": "",
+    }
+    assert other["items"][0]["price"] == "No price shown"
+    db.run("DELETE FROM listings")
+    assert "baseline" in client.get("/api/v1/new").json()["note"]
+
+
+def test_the_shared_routes_and_the_refusals(phone, monkeypatch):
+    client, db = phone
+    status = client.get("/api/v1/status").json()
+    same("status", status, check=False)  # its times are the test's own
+    assert status["name"] == "endgame" and status["api"] == 1 and not status["running"]
+    assert status["next_run_at"] is not None
+    listed = client.get("/api/v1/runs").json()
+    same("runs", listed, check=False)
+    assert [r["status"] for r in listed["items"]] == ["success"]
+    missing = client.get("/api/v1/collection/NOPE")
+    same("refused", missing.json())
+    assert missing.status_code == 404
+    assert client.get("/api/v1/collection?page=0").status_code == 400
+    # The phone is offered no write.
+    assert client.put("/api/v1/collection/K1", json={}).status_code == 405
+    monkeypatch.setenv("ENDGAME_SCHEDULE", "off")
+    off = TestClient(create_app(config.load(), db), base_url="https://endgame.example.test")
+    assert off.get("/api/v1/status").json()["next_run_at"] is None
+    assert "watch for new listings is off" in off.get("/api/v1/new").json()["note"]
+    assert sweep.BUSY.is_set() is False
