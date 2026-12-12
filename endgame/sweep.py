@@ -171,7 +171,8 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
         if not (photo and (s.img_dir / photo).is_file()):
             photo = images.download(r["image"], s.img_dir, referer=r["url"])
             db.run("UPDATE buys SET photo = ? WHERE id = ?", photo, r["id"])
-        if r["judged"] or not model.on or asks <= 0:  # unjudged, it waits for a later sweep
+        # Turned down, it is never ranked; unjudged otherwise, it waits for a later sweep.
+        if r["want"] == -1 or r["judged"] or not model.on or asks <= 0:
             continue
         asks -= 1
         jpeg = images.as_jpeg((s.img_dir / photo).read_bytes(), 768) if photo else None
