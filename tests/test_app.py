@@ -1,12 +1,14 @@
 """The behaviours every collector keeps, and this app's own, with the shops, the model and
 the mail stubbed. Every record here is made up."""
 
+import datetime as dt
 import io
+import json
 import os
 import secrets
 
 import pytest
-from endgame import collection, config, judge, sweep
+from endgame import collection, config, groupbuys, judge, sweep
 from endgame.db import open_db
 from endgame.web import create_app
 from fastapi.testclient import TestClient
@@ -47,7 +49,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("ENDGAME_LLM_URL", "https://llm.example.test")
     monkeypatch.setenv("ENDGAME_LLM_KEY", "k")
     s = config.load()
-    state = {"shop": [item("1"), item("2")], "mail": "sent", "sent": [], "like": {}}
+    state = {"shop": [item("1"), item("2")], "mail": "sent", "sent": [], "like": {}, "buys": []}
 
     def jobs():
         def read():
@@ -66,7 +68,13 @@ def env(tmp_path, monkeypatch):
     def listing(_db, _model, _owned, _notes, told, _photo):
         return state["like"].get(told["name"])
 
+    def buys(_today):
+        if state["buys"] is None:
+            raise TimeoutError("list down")
+        return list(state["buys"])
+
     monkeypatch.setattr(sweep.sources, "jobs", jobs)
+    monkeypatch.setattr(sweep.groupbuys, "read", buys)
     monkeypatch.setattr(sweep.mail, "send", send)
     monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: "off")
     monkeypatch.setattr(sweep.judge, "listing", listing)
@@ -108,10 +116,13 @@ def test_a_failed_source_is_not_a_success_and_retires_nothing(env):
     s, db, state = env
     sweep.run(db, s)
     before = runs.last_success(db)
-    state["shop"] = None
+    state["shop"] = state["buys"] = None
     run_id = sweep.run(db, s)
     assert db.one("SELECT status FROM runs WHERE id = ?", run_id)["status"] == "failed"
-    assert runs.coverage(db, run_id) == ["Shop: FAILED (TimeoutError)"]
+    assert runs.coverage(db, run_id) == [
+        "KeycapLendar: FAILED (TimeoutError)",
+        "Shop: FAILED (TimeoutError)",
+    ]
     assert runs.last_success(db) == before
     assert db.one("SELECT COUNT(*) n FROM listings")["n"] == 2
 
@@ -145,9 +156,9 @@ def test_the_collection_loads_and_its_pages_show_it(env):
     assert db.one("SELECT COUNT(*) n FROM collection")["n"] == 3  # a bad file replaces nothing
     assert collection.owned(db) == {"keyboard": ["Board One"], "keycaps": ["GMK Made Up"]}
     client = TestClient(create_app(s, db), base_url=BASE)
-    home = client.get("/").text
+    home = client.get("/collection").text
     assert "Board One" in home and "£400" in home and "2 with no price" in home
-    assert "Sold Board" not in client.get("/?show=have").text
+    assert "Sold Board" not in client.get("/collection?show=have").text
     orders = client.get("/orders").text
     assert "GMK Made Up" in orders and "#77" in orders and "Q1 2027" in orders
     assert "Board One" not in orders
@@ -162,7 +173,7 @@ def test_pages_health_and_metrics(env):
     s, db, _ = env
     sweep.run(db, s)
     client = TestClient(create_app(s, db), base_url=BASE)
-    for path in ("/", "/orders", "/new", "/likes", "/log"):
+    for path in ("/", "/collection", "/orders", "/new", "/likes", "/log"):
         assert client.get(path).status_code == 200
     assert client.get("/health").json()["ok"] is True
     body = client.get("/metrics").text
@@ -197,7 +208,7 @@ def test_a_piece_has_a_page_and_a_photo_that_a_reload_keeps(env):
     collection.replace(db, RECORDS)
     client = TestClient(create_app(s, db), base_url=BASE)
     first = RECORDS[0]["id"]
-    assert "No photo yet" in client.get("/").text
+    assert "No photo yet" in client.get("/collection").text
     assert RECORDS[0]["item"] in client.get(f"/item/{first}").text
     assert client.get("/item/nope").status_code == 404
     bad = client.post(f"/item/{first}/photo", files={"file": ("a.jpg", b"not a photo")})
@@ -209,7 +220,7 @@ def test_a_piece_has_a_page_and_a_photo_that_a_reload_keeps(env):
     name = db.one("SELECT photo FROM piece_photos WHERE id = ?", first)["photo"]
     assert client.get(f"/img/{name}").status_code == 200
     collection.replace(db, RECORDS)  # the records are reloaded; the photo stays
-    assert f"/img/{name}" in client.get("/").text
+    assert f"/img/{name}" in client.get("/collection").text
 
 
 def test_photo_links_must_be_https_and_a_write_from_another_site_is_refused(env):
@@ -259,6 +270,253 @@ def test_sign_out_shows_only_when_set_and_no_page_shows_a_credential(env, monkey
     collection.replace(db, RECORDS)
     client = TestClient(create_app(config.load(), db), base_url=BASE)
     assert '<a href="/oauth2/logout">Sign out</a>' in client.get("/").text
-    for path in ("/", "/orders", "/new", "/likes", "/log", "/item/K1", "/metrics", "/health"):
+    paths = (
+        "/",
+        "/collection",
+        "/orders",
+        "/new",
+        "/likes",
+        "/log",
+        "/item/K1",
+        "/metrics",
+        "/health",
+    )
+    for path in paths:
         body = client.get(path).text
         assert key not in body and password not in body, path
+
+
+# Group buys: the tracker's list read, shown by deadline, ranked and mailed. Every buy is made up.
+TODAY = dt.date.today()
+READ = groupbuys.read  # the fixture stubs it; one test wants the real one
+PIC = "https://pics.example/v0/b/x/o/keysets%2Fa.png?alt=media"
+
+
+def day(n):
+    return (TODAY + dt.timedelta(days=n)).isoformat()
+
+
+def buy(key, name, ends, launch=-5, **more):
+    vendors = [
+        {"name": "Far Shop", "region": "America", "url": "https://far.example/" + key},
+        {"name": "Near Shop", "region": "United Kingdom", "url": "https://near.example/" + key},
+    ]
+    row = {"key": key, "name": name, "designer": "Someone", "launch": day(launch)}
+    row |= {"ends": day(ends) if ends is not None else "", "url": "https://ic.example/" + key}
+    return row | {"image": "", "vendors": vendors, "notes": "Base £100", "live": True} | more
+
+
+def value(v):
+    if isinstance(v, list):
+        return {"arrayValue": {"values": [value(x) for x in v]}}
+    if isinstance(v, dict):
+        return {"mapValue": {"fields": {k: value(x) for k, x in v.items()}}}
+    return {"stringValue": v}
+
+
+def doc(key, **fields):
+    return {
+        "name": f"projects/x/documents/keysets/{key}",
+        "fields": value(fields)["mapValue"]["fields"],
+    }
+
+
+def test_the_list_is_parsed_to_open_and_coming_buys_with_web_links_only():
+    shop = {"name": "Near Shop", "region": "United Kingdom", "storeLink": "javascript:alert(1)"}
+    data = {
+        "documents": [
+            doc(
+                "a",
+                profile="GMK",
+                colorway="Open",
+                gbLaunch=day(-3),
+                gbEnd=day(4),
+                vendors=[shop],
+                image=PIC,
+            ),
+            doc("b", profile="GMK", colorway="Closed", gbLaunch=day(-30), gbEnd=day(-1)),
+            doc(
+                "c", profile="KAT", colorway="Coming", gbLaunch=day(9), gbEnd="", details="ftp://x"
+            ),
+            doc("d", profile="", colorway="", gbEnd=day(4)),
+            doc("e", profile="SA", colorway="Stale", gbLaunch="Q1 2021", gbEnd=""),
+            doc("f", profile="SA", colorway="Vague", gbLaunch=f"Q4 {TODAY.year + 1}", gbEnd=""),
+        ]
+    }
+    data["documents"].append(doc("g", profile="GMK", colorway="No Day", gbEnd="2099-12-32"))
+    got = groupbuys.parse(data, TODAY.isoformat())
+    live = [(b["key"], b["name"]) for b in got if b["live"]]
+    assert live == [("a", "GMK Open"), ("c", "KAT Coming"), ("f", "SA Vague")]
+    # Closed and stale ones are kept, to bring a stored buy up to date; a bad date is no date.
+    assert [b["key"] for b in got if not b["live"]] == ["b", "e", "g"]
+    assert got[-1]["ends"] == ""
+    assert got[0]["vendors"] == [{"name": "Near Shop", "region": "United Kingdom", "url": ""}]
+    assert got[2]["url"] == "" and got[0]["image"] == PIC.replace("keysets", "thumbs")
+    for bad in ({}, {"documents": "x"}, []):
+        try:
+            groupbuys.parse(bad, TODAY.isoformat())
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+
+
+def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env):
+    s, db, state = env
+    state["buys"] = [buy("late", "GMK Late", 20), buy("soon", "GMK Soon", 2)]
+    state["buys"] += [
+        buy("coming", "KAT Coming", 40, launch=10),
+        buy("undated", "KAT No End", None, launch=-2),
+        buy("ic", "SA Idea", None, launch=30),
+    ]
+    sweep.run(db, s)
+    client = TestClient(create_app(s, db), base_url=BASE)
+    home = client.get("/").text
+    assert home.index("GMK Soon") < home.index("GMK Late") and "KAT Coming" not in home
+    assert "2 days left" in home and "https://near.example/soon" in home  # his own region first
+    coming = client.get("/?show=coming").text
+    assert "KAT Coming" in coming and "SA Idea" in coming and "GMK Soon" not in coming
+    # Opened with no end date recorded: open, after the dated ones.
+    assert home.index("GMK Late") < home.index("KAT No End") and "KAT No End" not in coming
+    assert "no end date yet" in home
+    assert "GMK" not in client.get("/?show=mine").text
+    late = db.one("SELECT id FROM buys WHERE key = 'late'")["id"]
+    assert client.post(f"/buy/{late}/want", data={"value": "1"}).status_code == 200
+    assert "GMK Late" in client.get("/?show=mine").text
+    assert client.post(f"/buy/{late}/want", data={"value": "5"}).status_code == 404
+    assert client.post("/buy/999/want", data={"value": "1"}).status_code == 404
+    assert client.get("/?show=nope").status_code == 404
+    # A closed buy leaves the pages; a failed read changes nothing.
+    state["buys"] = None
+    sweep.run(db, s)
+    assert db.one("SELECT COUNT(*) n FROM buys")["n"] == 5
+    assert "Want it" in client.get("/").text
+
+
+def test_the_first_read_is_a_baseline_and_a_new_buy_is_mailed_once(env):
+    s, db, state = env
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sweep.run(db, s)
+    assert state["sent"] == []  # a first read announces nothing
+    state["buys"] += [buy("new", "GMK Fresh", 25)]
+    state["like"] = {"GMK Fresh": (3, "a GMK set")}
+    state["mail"] = "failed: SMTPConnectError"
+    sweep.run(db, s)
+    assert db.one("SELECT announced FROM buys WHERE key = 'new'")["announced"] is None
+    state["mail"] = "sent"
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 new group buy"]
+    assert "GMK Fresh" in state["html"] and "GMK Old" not in state["html"]
+    assert "a GMK set" in state["html"] and "https://near.example/new" in state["html"]
+
+
+def test_a_wanted_buy_is_called_out_a_week_before_and_on_its_last_day(env):
+    s, db, state = env
+    state["buys"] = [buy("w", "GMK Wanted", 10), buy("n", "GMK Not", 3)]
+    sweep.run(db, s)
+    groupbuys.want(db, db.one("SELECT id FROM buys WHERE key = 'w'")["id"], 1)
+    sweep.run(db, s)
+    assert state["sent"] == []  # ten days left: not yet
+    state["buys"] = [buy("w", "GMK Wanted", 6), buy("n", "GMK Not", 3)]
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 closing soon"]
+    assert "GMK Wanted" in state["html"] and "GMK Not" not in state["html"]
+    state["buys"] = [buy("w", "GMK Wanted", 1)]
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 closing soon"] * 2
+    assert "1 day left" in state["html"]
+
+
+def test_what_he_said_is_told_to_the_model(env):
+    s, db, state = env
+    state["buys"] = [buy("a", "GMK Yes", 9), buy("b", "GMK No", 9)]
+    sweep.run(db, s)
+    ids = {r["key"]: r["id"] for r in db.all("SELECT id, key FROM buys")}
+    groupbuys.want(db, ids["a"], 1)
+    groupbuys.want(db, ids["b"], -1)
+    assert groupbuys.said(db) == {"he_wanted": ["GMK Yes"], "he_turned_down": ["GMK No"]}
+
+
+def test_a_closed_or_removed_buy_leaves_and_a_failed_read_mails_nothing(env):
+    s, db, state = env
+    state["buys"] = [
+        buy("a", "GMK Closes", 9),
+        buy("b", "GMK Vanishes", 9),
+        buy("c", "GMK Stays", 9),
+    ]
+    sweep.run(db, s)
+    for r in db.all("SELECT id FROM buys"):
+        groupbuys.want(db, r["id"], 1)
+    # The list now shows one closed early and no longer has another.
+    state["buys"] = [buy("a", "GMK Closes", -1, live=False), buy("c", "GMK Stays", 5)]
+    sweep.run(db, s)
+    home = TestClient(create_app(s, db), base_url=BASE).get("/").text
+    assert "GMK Stays" in home and "GMK Closes" not in home and "GMK Vanishes" not in home
+    # Gone from the list, not from the record: his word on it is kept, and it can come back.
+    assert db.one("SELECT want, gone FROM buys WHERE key = 'b'")["want"] == 1
+    assert subject(state) == ["Endgame: 1 closing soon"]
+    # A reminder is owed on the last day, but the list cannot be read: nothing goes.
+    db.run("UPDATE buys SET ends = ? WHERE key = 'c'", day(1))
+    state["buys"] = None
+    sweep.run(db, s)
+    assert len(state["sent"]) == 1
+
+
+def test_a_moved_deadline_is_reminded_again(env):
+    s, db, state = env
+    state["buys"] = [buy("w", "GMK Wanted", 1)]
+    sweep.run(db, s)
+    groupbuys.want(db, db.one("SELECT id FROM buys")["id"], 1)
+    sweep.run(db, s)
+    state["buys"] = [buy("w", "GMK Wanted", 30)]
+    sweep.run(db, s)
+    state["buys"] = [buy("w", "GMK Wanted", 1)]
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 closing soon"] * 2
+
+
+def test_the_list_is_walked_from_both_ends_and_a_vague_launch_does_not_hold_a_buy_back(
+    env, monkeypatch
+):
+    s, db, _ = env
+    asked = []
+
+    def page(url):
+        asked.append(url.split("orderBy=")[1])
+        if "pageToken=two" in url:  # the undated end's second page reaches the dated
+            docs = [
+                doc("u2", profile="KAT", colorway="Later", gbLaunch=f"December {TODAY.year + 1}")
+            ]
+            docs += [doc("old", profile="GMK", colorway="Long Gone", gbEnd="2020-02-22")]
+        elif "desc" in url:
+            docs = [doc("o", profile="GMK", colorway="Open", gbLaunch="Q4 2020", gbEnd=day(3))]
+            docs += [doc("c", profile="GMK", colorway="Closed", gbEnd=day(-2))]
+        else:
+            docs = [doc("u1", profile="SA", colorway="Soon", gbLaunch=day(20), gbEnd="")]
+        return json.dumps({"documents": docs, "nextPageToken": "two"})
+
+    monkeypatch.setattr(groupbuys.collect, "http_get", page)
+    buys = READ(TODAY.isoformat())
+    assert asked == ["gbEnd", "gbEnd&pageToken=two", "gbEnd%20desc"]
+    assert sorted(b["key"] for b in buys if b["live"]) == ["o", "u1", "u2"]
+    groupbuys.store(db, buys, TODAY.isoformat())
+    assert [b["name"] for b in groupbuys.find(db, TODAY, s.regions)] == ["GMK Open"]
+    coming = [b["when"] for b in groupbuys.find(db, TODAY, s.regions, "coming")]
+    assert f"Opens December {TODAY.year + 1}" in coming and len(coming) == 2
+    monkeypatch.setattr(groupbuys.collect, "http_get", lambda url: page("orderBy=gbEnd"))
+    with pytest.raises(ValueError):  # a list that never ends is a failed read
+        READ(TODAY.isoformat())
+
+
+def test_a_never_word_turns_a_buy_down(env):
+    s, db, state = env
+    db.put(sweep.LIKES, {"notes": "", "never": ["novelties"]})
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sweep.run(db, s)
+    state["buys"] += [buy("n", "GMK Novelties Only", 5), buy("y", "GMK Fine", 5)]
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 new group buy"]
+    assert "GMK Fine" in state["html"] and "Novelties" not in state["html"]
+    assert db.one("SELECT want FROM buys WHERE key = 'n'")["want"] == -1

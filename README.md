@@ -2,6 +2,10 @@
 
 My keyboards, keycap sets, switches and parts, and a daily watch for new releases I might like.
 
+- **Group buys**, the home page: keycap group buys that are open, soonest deadline first, with
+  the ones for me and the ones still to open. They come from KeycapLendar's public list, read
+  with each sweep. The email carries new ones, and the ones I want a week and a day before
+  they close.
 - **Collection** and **On order**: what I own, what I paid, who from, and the orders and group
   buys still to arrive. The records are built outside the app and loaded as one file; they live
   in the app's database, never in this repository.

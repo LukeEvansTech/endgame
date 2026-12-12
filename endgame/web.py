@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import threading
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -15,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from fieldkit import design, guard, images, metrics, runs, scheduler
 from fieldkit.db import DB
 
-from . import collection, phone, sweep
+from . import collection, groupbuys, phone, sweep
 from .config import Settings
 from .db import open_db
 
@@ -65,7 +66,32 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         }
         return tpl.TemplateResponse(request, name, base | ctx)
 
+    def today() -> dt.date:
+        return dt.datetime.now(ZoneInfo(s.common.timezone)).date()
+
     @app.get("/", response_class=HTMLResponse)
+    def buys(request: Request, show: str = ""):
+        """Group buys, the soonest deadline first."""
+        shows = {"": "Open now", "mine": "For you", "coming": "Coming up"}
+        if show not in shows:
+            raise HTTPException(404)
+        return page(
+            request,
+            "buys.html",
+            "buys",
+            buys=groupbuys.find(db, today(), s.regions, show),
+            show=show,
+            shows=shows,
+        )
+
+    @app.post("/buy/{buy_id}/want")
+    def buy_want(buy_id: int, value: int = Form(...), back: str = Form("")):
+        if value not in (-1, 0, 1) or not groupbuys.want(db, buy_id, value):
+            raise HTTPException(404)
+        show = back if back in ("mine", "coming") else ""
+        return RedirectResponse(f"/?show={show}#buy-{buy_id}" if show else f"/#buy-{buy_id}", 303)
+
+    @app.get("/collection", response_class=HTMLResponse)
     def shelf(request: Request, show: str = "", category: str = "", vendor: str = "", q: str = ""):
         everything = collection.find(db)
         items = collection.find(db, show, category, vendor, q.strip())

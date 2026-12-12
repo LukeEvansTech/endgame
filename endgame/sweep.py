@@ -21,7 +21,7 @@ from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import collection, judge, sources
+from . import collection, groupbuys, judge, sources
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -137,8 +137,70 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
     return sorted(picks, key=lambda r: -r["liked"]), rest
 
 
-def send(
-    db: DB, s: Settings, run_id: int, picks: list[dict], rest: list[dict], more: int = 0
+def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
+    """Read the group-buy list, store it and rank what has no verdict yet, with at most
+    ``asks`` model calls: what the shops left of the sweep's cap. A failed read is recorded
+    and changes nothing; False then, so nothing is mailed from an old read."""
+    began = dt.datetime.now()
+    try:
+        today = dt.datetime.now(ZoneInfo(s.common.timezone)).date().isoformat()
+        buys = groupbuys.read(today)
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        log.warning("group buys not read: %s", type(e).__name__)
+        runs.source(db, run_id, groupbuys.SOURCE, error=type(e).__name__)
+        return False
+    seconds = (dt.datetime.now() - began).total_seconds()
+    count = groupbuys.store(db, buys, today)
+    runs.source(db, run_id, groupbuys.SOURCE, count=count, seconds=seconds)
+    c = s.common
+    model = LLM(c.llm_url, c.llm_key, c.llm_model)
+    mine, owned = likes(db), collection.owned(db)
+    said = groupbuys.said(db)
+    live = db.all(
+        "SELECT * FROM buys WHERE gone = 0 AND (ends = '' OR ends >= ?) ORDER BY ends = '', ends",
+        today,
+    )
+    for r in live:
+        # A Never word turns a buy down as he would have: listed still, never mailed or ranked.
+        if r["want"] == 0 and unwanted(r["name"], [], mine["never"]):
+            db.run("UPDATE buys SET want = -1 WHERE id = ?", r["id"])
+            continue
+        # Every open buy is owed a photo, whether or not the model has spoken; a failed
+        # download is tried again by the next sweep.
+        photo = r["photo"]
+        if not (photo and (s.img_dir / photo).is_file()):
+            photo = images.download(r["image"], s.img_dir, referer=r["url"])
+            db.run("UPDATE buys SET photo = ? WHERE id = ?", photo, r["id"])
+        # Turned down, it is never ranked; unjudged otherwise, it waits for a later sweep.
+        if r["want"] == -1 or r["judged"] or not model.on or asks <= 0:
+            continue
+        asks -= 1
+        jpeg = images.as_jpeg((s.img_dir / photo).read_bytes(), 768) if photo else None
+        told = {
+            "name": r["name"],
+            "kind": "keycap set group buy",
+            "designer": r["designer"],
+            "shops": [v["name"] for v in json.loads(r["vendors"])],
+            "notes": r["notes"][:600],
+        } | said
+        got = judge.listing(db, model, owned, mine["notes"], told, jpeg)
+        if got:
+            db.run(
+                "UPDATE buys SET liked = ?, reason = ?, judged = ? WHERE id = ?",
+                *(got[0], got[1], runs.now(), r["id"]),
+            )
+    return True
+
+
+def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    db: DB,
+    s: Settings,
+    run_id: int,
+    picks: list[dict],
+    rest: list[dict],
+    more: int = 0,
+    new_buys: list[dict] | None = None,
+    closing: list[dict] | None = None,
 ) -> str:
     """Mail the picks and the rest, or the weekly heartbeat when both are empty; 'sent',
     'off' or 'failed: <reason>'."""
@@ -148,19 +210,33 @@ def send(
     day = dt.datetime.now(ZoneInfo(c.timezone))
     heading = f"{len(picks)} for you, {len(rest)} other new"
     subject = f"Endgame: {heading} ({day:%d %b})"
-    if not picks and not rest:
+    new_buys, closing = new_buys or [], closing or []
+    # One mail carries only so many; the others stay unannounced, for the next one.
+    more_buys, new_buys = len(new_buys[MAX_REST:]), new_buys[:MAX_REST]
+    buys = [f"{len(closing)} closing soon"] if closing else []
+    buys += (
+        [f"{len(new_buys)} new group buy{'' if len(new_buys) == 1 else 's'}"] if new_buys else []
+    )
+    if buys:
+        heading = ", ".join(buys + ([heading] if picks or rest else []))
+        subject = f"Endgame: {heading} ({day:%d %b})"
+    elif not picks and not rest:
         heading = "Nothing new, still running"
         subject = f"Endgame: nothing new, still running ({day:%d %b})"
-    photos = mail.Photos(domain=c.name, limit=MAX_PICKS + MAX_REST + 1)
+    limit = MAX_PICKS + MAX_REST + 1 + len(new_buys) + len(closing)
+    photos = mail.Photos(domain=c.name, limit=limit)
     photos.add("icon", design.icon_jpeg("endgame"))
-    for r, side in [(r, 640) for r in picks] + [(r, 320) for r in rest]:
+    for r, side in [(r, 640) for r in picks + closing + new_buys] + [(r, 320) for r in rest]:
         if r["photo"]:
             photos.add(r["photo"], mail.thumb(s.img_dir / r["photo"], side))
     cover = runs.coverage(db, run_id)
     html = ENV.get_template("mail.html").render(
         picks=picks,
         rest=rest,
-        notes=[f"{more} more new on the New page."] if more else [],
+        new_buys=new_buys,
+        closing=closing,
+        notes=([f"{more} more new on the New page."] if more else [])
+        + ([f"{more_buys} more new group buys on the home page."] if more_buys else []),
         coverage=cover,
         src=photos.src,
         icon=photos.src("icon"),
@@ -171,7 +247,8 @@ def send(
         d=design.mail("endgame"),
         web=(c.link("/new"), "Open Endgame"),
     )
-    lines = [f"{r['name']}  {r['price']}  {r['url']}" for r in picks + rest]
+    lines = [f"{b['name']}  {b['when']}  {b['link']}" for b in closing + new_buys]
+    lines += [f"{r['name']}  {r['price']}  {r['url']}" for r in picks + rest]
     text = "\n".join([subject, ""] + lines + [""] + cover)
     result = mail.send(
         c.smtp_host, c.smtp_port, c.mail_from, c.mail_to, subject, html, text, photos, "Endgame"
@@ -234,20 +311,29 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             new += got.items[:sample] if sample else [i for i in got.items if i.key in fresh]
             read[got.name] = [i.key for i in got.items]
         picks, rest = rank(db, s, new)
+        new_buys: list[dict] = []
+        closing: list[dict] = []
+        # The shops asked the model once for each listing no Never word hid, up to the cap.
+        if not sample and read_buys(db, s, run_id, s.judge_cap - len(picks) - len(rest)):
+            today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
+            new_buys, closing = groupbuys.due(db, today, s.regions)
+        call = bool(new_buys) or groupbuys.uncalled(closing)
         # One mail carries only so many; the others are on the New page, and are not marked
         # as mailed.
         more = len(picks[MAX_PICKS:]) + len(rest[MAX_REST:])
         picks, rest = picks[:MAX_PICKS], rest[:MAX_REST]
         if not notify_on:
-            result = "off" if new else "nothing new"
-        elif picks or rest:
-            result = send(db, s, run_id, picks, rest, more)
+            result = "off" if new or call else "nothing new"
+        elif picks or rest or call:
+            result = send(db, s, run_id, picks, rest, more, new_buys, closing if call else [])
         else:
             result = heartbeat(db, s, run_id)
         if result == "sent":
             ids = [(runs.now(), r["id"]) for r in picks + rest]
             with db.tx() as c:
                 c.executemany("UPDATE listings SET mailed = ? WHERE id = ?", ids)
+            if call:
+                groupbuys.sent(db, new_buys[:MAX_REST], closing)
         for name, keys in read.items():
             if sample:
                 break

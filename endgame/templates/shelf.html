@@ -8,7 +8,7 @@
 <div class="lead">
   <p class="count"><b>{{ items | length }}</b><span>record{{ '' if items | length == 1 else 's' }}<br>{{ total | gbp }} paid{% if unpriced %}, {{ unpriced }} with no price on record{% endif %}</span></p>
 </div>
-<form class="filters" method="get" action="/">
+<form class="filters" method="get" action="/collection">
   <label><span>Show</span>
     <select class="input" name="show">
       <option value="">Everything</option>
@@ -31,7 +31,7 @@
 {% if items %}
 <ul class="grid grid-big">{% for i in items %}{{ piece(i) }}{% endfor %}</ul>
 {% else %}
-<div class="panel"><div class="state"><p class="muted">Nothing matches these filters. <a href="/">Clear them</a>.</p></div></div>
+<div class="panel"><div class="state"><p class="muted">Nothing matches these filters. <a href="/collection">Clear them</a>.</p></div></div>
 {% endif %}
 <script>
   for (const s of document.querySelectorAll('.filters select')) s.addEventListener('change', () => s.form.submit());

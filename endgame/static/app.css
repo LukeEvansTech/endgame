@@ -323,3 +323,10 @@ textarea.input {
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
+
+/* A group buy's two answers, under its tile. */
+.want {
+  display: flex;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+}
