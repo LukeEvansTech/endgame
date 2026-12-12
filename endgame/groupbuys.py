@@ -56,7 +56,7 @@ def parse(data: Any, today: str) -> list[dict]:
         if DAY.fullmatch(launch):
             coming = launch > today
         else:
-            coming = bool(year) and year.group() >= today[:4]
+            coming = year is not None and year.group() >= today[:4]
         if not name or not ((DAY.fullmatch(ends) and ends >= today) or (not ends and coming)):
             continue
         vendors = [
@@ -68,7 +68,8 @@ def parse(data: Any, today: str) -> list[dict]:
             for v in f.get("vendors") or []
             if isinstance(v, dict)
         ]
-        designers = f.get("designer") if isinstance(f.get("designer"), list) else []
+        designers = f.get("designer")
+        designers = designers if isinstance(designers, list) else []
         out.append(
             {
                 "key": doc["name"].rsplit("/", 1)[-1],
