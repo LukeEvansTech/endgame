@@ -155,7 +155,7 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
     c = s.common
     model = LLM(c.llm_url, c.llm_key, c.llm_model)
     mine, owned = likes(db), collection.owned(db)
-    notes = "\n".join(x for x in (mine["notes"], groupbuys.said(db)) if x)
+    said = groupbuys.said(db)
     live = db.all(
         "SELECT * FROM buys WHERE gone = 0 AND (ends = '' OR ends >= ?) ORDER BY ends = '', ends",
         today,
@@ -182,8 +182,8 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
             "designer": r["designer"],
             "shops": [v["name"] for v in json.loads(r["vendors"])],
             "notes": r["notes"][:600],
-        }
-        got = judge.listing(db, model, owned, notes, told, jpeg)
+        } | said
+        got = judge.listing(db, model, owned, mine["notes"], told, jpeg)
         if got:
             db.run(
                 "UPDATE buys SET liked = ?, reason = ?, judged = ? WHERE id = ?",
@@ -211,6 +211,8 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     heading = f"{len(picks)} for you, {len(rest)} other new"
     subject = f"Endgame: {heading} ({day:%d %b})"
     new_buys, closing = new_buys or [], closing or []
+    # One mail carries only so many; the others stay unannounced, for the next one.
+    more_buys, new_buys = len(new_buys[MAX_REST:]), new_buys[:MAX_REST]
     buys = [f"{len(closing)} closing soon"] if closing else []
     buys += (
         [f"{len(new_buys)} new group buy{'' if len(new_buys) == 1 else 's'}"] if new_buys else []
@@ -221,7 +223,6 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     elif not picks and not rest:
         heading = "Nothing new, still running"
         subject = f"Endgame: nothing new, still running ({day:%d %b})"
-    new_buys = new_buys[:MAX_REST]
     limit = MAX_PICKS + MAX_REST + 1 + len(new_buys) + len(closing)
     photos = mail.Photos(domain=c.name, limit=limit)
     photos.add("icon", design.icon_jpeg("endgame"))
@@ -234,7 +235,8 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
         rest=rest,
         new_buys=new_buys,
         closing=closing,
-        notes=[f"{more} more new on the New page."] if more else [],
+        notes=([f"{more} more new on the New page."] if more else [])
+        + ([f"{more_buys} more new group buys on the home page."] if more_buys else []),
         coverage=cover,
         src=photos.src,
         icon=photos.src("icon"),

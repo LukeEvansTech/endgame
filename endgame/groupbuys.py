@@ -247,17 +247,12 @@ def want(db: DB, buy_id: int, value: int) -> bool:
         return c.execute("UPDATE buys SET want = ? WHERE id = ?", (value, buy_id)).rowcount == 1
 
 
-def said(db: DB) -> str:
-    """What he has said about past buys, for the model to rank the next ones against."""
-    yes = [
-        r["name"] for r in db.all("SELECT name FROM buys WHERE want = 1 ORDER BY id DESC LIMIT 40")
-    ]
-    no = [
-        r["name"] for r in db.all("SELECT name FROM buys WHERE want = -1 ORDER BY id DESC LIMIT 40")
-    ]
-    lines = []
-    if yes:
-        lines.append("Group buys he said he wants: " + ", ".join(yes))
-    if no:
-        lines.append("Group buys he said are not for him: " + ", ".join(no))
-    return "\n".join(lines)
+def said(db: DB) -> dict:
+    """What he has said about past buys, for the model to rank the next ones against. The
+    names are the tracker's text, so they go in the prompt's data, never among his notes."""
+    out = {}
+    for label, value in (("he_wanted", 1), ("he_turned_down", -1)):
+        rows = db.all("SELECT name FROM buys WHERE want = ? ORDER BY id DESC LIMIT 40", value)
+        if rows:
+            out[label] = [r["name"] for r in rows]
+    return out

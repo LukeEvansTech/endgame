@@ -432,8 +432,7 @@ def test_what_he_said_is_told_to_the_model(env):
     ids = {r["key"]: r["id"] for r in db.all("SELECT id, key FROM buys")}
     groupbuys.want(db, ids["a"], 1)
     groupbuys.want(db, ids["b"], -1)
-    said = groupbuys.said(db)
-    assert "wants: GMK Yes" in said and "not for him: GMK No" in said
+    assert groupbuys.said(db) == {"he_wanted": ["GMK Yes"], "he_turned_down": ["GMK No"]}
 
 
 def test_a_closed_or_removed_buy_leaves_and_a_failed_read_mails_nothing(env):
