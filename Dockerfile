@@ -27,6 +27,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl git \
 
 COPY endgame ./endgame
 
+# The shops answer curl 429 over HTTP/2 and 200 over HTTP/1.1; the name it gives is unchanged.
+RUN mkdir /etc/curl && echo "http1.1" > /etc/curl/.curlrc
+ENV CURL_HOME=/etc/curl
+
 RUN mkdir -p /data && chown -R 65532:65532 /data
 VOLUME ["/data"]
 

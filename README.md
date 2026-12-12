@@ -14,7 +14,7 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
   with nothing new is silent, and a Monday with nothing says the watch still runs.
 - **Likes**: notes for the judge in my own words, and words that hide a listing.
 
-Every shop is read from its Atom feed of newest products (`endgame/sources.py`). Without
+Every shop is read from its Shopify product feed (`endgame/sources.py`). Without
 `ENDGAME_LLM_URL` new listings are still mailed, unranked.
 
 Built on [fieldkit](https://github.com/LukeEvansTech/fieldkit).
