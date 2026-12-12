@@ -365,7 +365,7 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     state["buys"] = [buy("late", "GMK Late", 20), buy("soon", "GMK Soon", 2)]
     state["buys"] += [
         buy("coming", "KAT Coming", 40, launch=10),
-        buy("nd", "KAT No End", None, launch=-2),
+        buy("undated", "KAT No End", None, launch=-2),
         buy("ic", "SA Idea", None, launch=30),
     ]
     sweep.run(db, s)
