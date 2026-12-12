@@ -156,33 +156,31 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
     model = LLM(c.llm_url, c.llm_key, c.llm_model)
     mine, owned = likes(db), collection.owned(db)
     notes = "\n".join(x for x in (mine["notes"], groupbuys.said(db)) if x)
-    waiting = db.all(
-        "SELECT * FROM buys WHERE judged IS NULL AND (ends = '' OR ends >= ?)"
-        " ORDER BY ends = '', ends",
-        today,
-    )
-    for r in waiting[: s.judge_cap]:  # past the cap a buy waits for the next sweep
+    live = db.all("SELECT * FROM buys WHERE ends = '' OR ends >= ? ORDER BY ends = '', ends", today)
+    for r in live:
+        # Every open buy is owed a photo, whether or not the model has spoken; a failed
+        # download is tried again by the next sweep.
         photo = r["photo"]
         if not (photo and (s.img_dir / photo).is_file()):
             photo = images.download(r["image"], s.img_dir, referer=r["url"])
-        got = None
-        if model.on and asks > 0:
-            asks -= 1
-            jpeg = images.as_jpeg((s.img_dir / photo).read_bytes(), 768) if photo else None
-            told = {
-                "name": r["name"],
-                "kind": "keycap set group buy",
-                "designer": r["designer"],
-                "shops": [v["name"] for v in json.loads(r["vendors"])],
-                "notes": r["notes"][:600],
-            }
-            got = judge.listing(db, model, owned, notes, told, jpeg)
-        liked, reason = got or (0, "")
-        # With the model off or silent the buy stays unjudged, so a later sweep asks again.
-        db.run(
-            "UPDATE buys SET liked = ?, reason = ?, photo = ?, judged = ? WHERE id = ?",
-            *(liked, reason, photo, runs.now() if got else None, r["id"]),
-        )
+            db.run("UPDATE buys SET photo = ? WHERE id = ?", photo, r["id"])
+        if r["judged"] or not model.on or asks <= 0:  # unjudged, it waits for a later sweep
+            continue
+        asks -= 1
+        jpeg = images.as_jpeg((s.img_dir / photo).read_bytes(), 768) if photo else None
+        told = {
+            "name": r["name"],
+            "kind": "keycap set group buy",
+            "designer": r["designer"],
+            "shops": [v["name"] for v in json.loads(r["vendors"])],
+            "notes": r["notes"][:600],
+        }
+        got = judge.listing(db, model, owned, notes, told, jpeg)
+        if got:
+            db.run(
+                "UPDATE buys SET liked = ?, reason = ?, judged = ? WHERE id = ?",
+                *(got[0], got[1], runs.now(), r["id"]),
+            )
     return True
 
 

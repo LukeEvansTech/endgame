@@ -87,7 +87,7 @@ def parse(data: Any, today: str) -> list[dict]:
                 "key": doc["name"].rsplit("/", 1)[-1],
                 "name": name[:200],
                 "designer": ", ".join(str(d) for d in designers)[:200],
-                "launch": launch[:10],
+                "launch": launch[:40],
                 "ends": ends,
                 "url": _web(f.get("details")),
                 # The stored picture is the original, which is not served; the tracker's own

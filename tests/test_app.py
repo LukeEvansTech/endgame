@@ -481,7 +481,9 @@ def test_the_list_is_walked_from_both_ends_and_a_vague_launch_does_not_hold_a_bu
     def page(url):
         asked.append(url.split("orderBy=")[1])
         if "pageToken=two" in url:  # the undated end's second page reaches the dated
-            docs = [doc("u2", profile="KAT", colorway="Later", gbLaunch=f"Q1 {TODAY.year + 1}")]
+            docs = [
+                doc("u2", profile="KAT", colorway="Later", gbLaunch=f"December {TODAY.year + 1}")
+            ]
             docs += [doc("old", profile="GMK", colorway="Long Gone", gbEnd="2020-02-22")]
         elif "desc" in url:
             docs = [doc("o", profile="GMK", colorway="Open", gbLaunch="Q4 2020", gbEnd=day(3))]
@@ -496,6 +498,8 @@ def test_the_list_is_walked_from_both_ends_and_a_vague_launch_does_not_hold_a_bu
     assert sorted(b["key"] for b in buys if b["live"]) == ["o", "u1", "u2"]
     groupbuys.store(db, buys, TODAY.isoformat())
     assert [b["name"] for b in groupbuys.find(db, TODAY, s.regions)] == ["GMK Open"]
+    coming = [b["when"] for b in groupbuys.find(db, TODAY, s.regions, "coming")]
+    assert f"Opens December {TODAY.year + 1}" in coming and len(coming) == 2
     monkeypatch.setattr(groupbuys.collect, "http_get", lambda url: page("orderBy=gbEnd"))
     with pytest.raises(ValueError):  # a list that never ends is a failed read
         READ(TODAY.isoformat())
