@@ -71,7 +71,8 @@ def parse(data: Any, today: str) -> list[dict]:
         f = {k: _plain(v) for k, v in doc.get("fields", {}).items()}
         ends, launch = _day(str(f.get("gbEnd") or "")), str(f.get("gbLaunch") or "")
         name = " ".join(str(f.get(k) or "").strip() for k in ("profile", "colorway")).strip()
-        if not name:
+        # A cancelled buy stays on the tracker with its dates; left out here, it is marked gone.
+        if not name or re.search(r"cancel+ed", name, re.I):
             continue
         vendors = [
             {
