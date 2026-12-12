@@ -73,8 +73,8 @@ def parse(text: str) -> list[collect.Item]:
 
 
 def _read(url: str) -> list[collect.Item]:
-    # shortcut: the feed holds a shop's newest 25 products, so a shop that lists more than
-    # that between two sweeps loses the rest; read ?page=2 if that ever shows.
+    # shortcut: the feed is a shop's newest 25 products and has no second page, so a shop that
+    # lists more than that between two sweeps loses the rest; sweep more often if that shows.
     time.sleep(PAUSE)
     return parse(collect.http_get(f"{url}/collections/all.atom"))
 
