@@ -1,5 +1,5 @@
 """Group buys and their deadlines. They are read from KeycapLendar's public keyset list, the
-same one its own page reads: one request for what is still open, one for what is announced.
+same one its own page reads: the open ones and the announced ones, a few requests in all.
 
 A buy is shown from its first read; only the mail holds back. The first read is a baseline,
 so its buys are never announced as new, and a buy is marked announced only after the mail
@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import re
 from typing import Any
+from urllib.parse import quote
 
 from fieldkit import collect, runs
 from fieldkit.db import DB
@@ -20,6 +21,7 @@ LIST = (
     "https://firestore.googleapis.com/v1/projects/keycaplendar/databases/(default)/documents"
     "/keysets?pageSize=300&orderBy="
 )
+PAGES = 8  # of 300; the undated fill three
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 SOON = 7  # days left at which a buy he would want is called out in the mail
 LAST = 1  # and again
@@ -100,13 +102,26 @@ def parse(data: Any, today: str) -> list[dict]:
 
 
 def read(today: str) -> list[dict]:
-    """The list's newest buys, closed ones included so a stored buy that closed is brought up
-    to date. The second request finds the ones with no end date yet, which the first, sorted
-    by end date, puts last."""
+    """Every buy that is open or announced, with the closed ones met on the way so a stored
+    buy that closed is brought up to date. Sorted by end date the undated come first and the
+    open ones last, so the list is walked from each end until a page goes past them."""
     found: dict[str, dict] = {}
-    for order in ("gbEnd%20desc", "gbLaunch%20desc"):
-        for buy in parse(json.loads(collect.http_get(LIST + order)), today):
-            found.setdefault(buy["key"], buy)
+    walks = (("gbEnd", lambda end: end != ""), ("gbEnd%20desc", lambda end: end < today))
+    for order, past in walks:
+        token = ""
+        for _ in range(PAGES):
+            data = json.loads(collect.http_get(LIST + order + token))
+            if token and isinstance(data, dict):
+                data.setdefault("documents", [])  # a last page can be empty
+            for buy in parse(data, today):
+                found.setdefault(buy["key"], buy)
+            docs, more = data["documents"], data.get("nextPageToken")
+            end = docs[-1].get("fields", {}).get("gbEnd", {"stringValue": ""}) if docs else {}
+            if not docs or not more or past(str(_plain(end) or "")):
+                break
+            token = "&pageToken=" + quote(str(more))
+        else:
+            raise ValueError("the list did not end")  # not the whole of it: a failed read
     if not any(b["live"] for b in found.values()):
         raise ValueError("no group buys in the list")  # an empty read is a failed one here
     return list(found.values())
@@ -163,14 +178,16 @@ def shape(r: Any, today: dt.date, regions: tuple[str, ...]) -> dict:
     # His own regions first: where he would order from.
     vendors.sort(key=lambda v: regions.index(v["region"]) if v["region"] in regions else 99)
     days = left(d["ends"], today)
+    # Only a real day in the future holds a dated buy back: "Q4 2026" says nothing of today.
+    waits = bool(DAY.fullmatch(d["launch"])) and d["launch"] > today.isoformat()
     if days is None:
         d["when"] = f"Opens {d['launch']}" if d["launch"] else "No dates yet"
-    elif d["launch"] > today.isoformat():
+    elif waits:
         d["when"] = f"Opens {d['launch']}, ends {d['ends']}"
     else:
         d["when"] = "Ends today" if days == 0 else f"{days} day{'' if days == 1 else 's'} left"
     d["vendors"], d["days"] = vendors, days
-    d["open"] = days is not None and d["launch"] <= today.isoformat()
+    d["open"] = days is not None and not waits
     d["link"] = next((v["url"] for v in vendors if v["url"]), "") or d["url"]
     d["shops"] = ", ".join(v["name"] for v in vendors[:3])
     d["mine"] = d["want"] == 1 or (d["liked"] >= 2 and d["want"] != -1)

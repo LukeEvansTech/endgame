@@ -137,9 +137,10 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
     return sorted(picks, key=lambda r: -r["liked"]), rest
 
 
-def read_buys(db: DB, s: Settings, run_id: int) -> bool:
-    """Read the group-buy list, store it and rank what has no verdict yet. A failed read is
-    recorded and changes nothing; False then, so nothing is mailed from an old read."""
+def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
+    """Read the group-buy list, store it and rank what has no verdict yet, with at most
+    ``asks`` model calls: what the shops left of the sweep's cap. A failed read is recorded
+    and changes nothing; False then, so nothing is mailed from an old read."""
     began = dt.datetime.now()
     try:
         today = dt.datetime.now(ZoneInfo(s.common.timezone)).date().isoformat()
@@ -165,7 +166,8 @@ def read_buys(db: DB, s: Settings, run_id: int) -> bool:
         if not (photo and (s.img_dir / photo).is_file()):
             photo = images.download(r["image"], s.img_dir, referer=r["url"])
         got = None
-        if model.on:
+        if model.on and asks > 0:
+            asks -= 1
             jpeg = images.as_jpeg((s.img_dir / photo).read_bytes(), 768) if photo else None
             told = {
                 "name": r["name"],
@@ -303,7 +305,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         picks, rest = rank(db, s, new)
         new_buys: list[dict] = []
         closing: list[dict] = []
-        if not sample and read_buys(db, s, run_id):
+        if not sample and read_buys(db, s, run_id, s.judge_cap - len(new)):
             today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
             new_buys, closing = groupbuys.due(db, today, s.regions)
         call = bool(new_buys) or groupbuys.uncalled(closing)

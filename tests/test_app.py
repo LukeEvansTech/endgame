@@ -3,6 +3,7 @@ the mail stubbed. Every record here is made up."""
 
 import datetime as dt
 import io
+import json
 import os
 import secrets
 
@@ -287,6 +288,7 @@ def test_sign_out_shows_only_when_set_and_no_page_shows_a_credential(env, monkey
 
 # Group buys: the tracker's list read, shown by deadline, ranked and mailed. Every buy is made up.
 TODAY = dt.date.today()
+READ = groupbuys.read  # the fixture stubs it; one test wants the real one
 PIC = "https://pics.example/v0/b/x/o/keysets%2Fa.png?alt=media"
 
 
@@ -468,3 +470,32 @@ def test_a_moved_deadline_is_reminded_again(env):
     state["buys"] = [buy("w", "GMK Wanted", 1)]
     sweep.run(db, s)
     assert subject(state) == ["Endgame: 1 closing soon"] * 2
+
+
+def test_the_list_is_walked_from_both_ends_and_a_vague_launch_does_not_hold_a_buy_back(
+    env, monkeypatch
+):
+    s, db, _ = env
+    asked = []
+
+    def page(url):
+        asked.append(url.split("orderBy=")[1])
+        if "pageToken=two" in url:  # the undated end's second page reaches the dated
+            docs = [doc("u2", profile="KAT", colorway="Later", gbLaunch=f"Q1 {TODAY.year + 1}")]
+            docs += [doc("old", profile="GMK", colorway="Long Gone", gbEnd="2020-02-22")]
+        elif "desc" in url:
+            docs = [doc("o", profile="GMK", colorway="Open", gbLaunch="Q4 2020", gbEnd=day(3))]
+            docs += [doc("c", profile="GMK", colorway="Closed", gbEnd=day(-2))]
+        else:
+            docs = [doc("u1", profile="SA", colorway="Soon", gbLaunch=day(20), gbEnd="")]
+        return json.dumps({"documents": docs, "nextPageToken": "two"})
+
+    monkeypatch.setattr(groupbuys.collect, "http_get", page)
+    buys = READ(TODAY.isoformat())
+    assert asked == ["gbEnd", "gbEnd&pageToken=two", "gbEnd%20desc"]
+    assert sorted(b["key"] for b in buys if b["live"]) == ["o", "u1", "u2"]
+    groupbuys.store(db, buys, TODAY.isoformat())
+    assert [b["name"] for b in groupbuys.find(db, TODAY, s.regions)] == ["GMK Open"]
+    monkeypatch.setattr(groupbuys.collect, "http_get", lambda url: page("orderBy=gbEnd"))
+    with pytest.raises(ValueError):  # a list that never ends is a failed read
+        READ(TODAY.isoformat())
