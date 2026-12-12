@@ -8,12 +8,11 @@ import os
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
-from fieldkit import runs
-
 from endgame import collection, config, sweep
 from endgame.db import open_db
 from endgame.web import create_app
+from fastapi.testclient import TestClient
+from fieldkit import runs
 
 FIXTURES = Path(__file__).parent / "fixtures" / "phone"
 SEEN = "2026-01-02T07:00:00Z"  # stands in for a listing's first sight, which moves with the day
