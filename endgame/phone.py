@@ -1,5 +1,6 @@
 """The phone's JSON under /api/v1: what the pages show, in the pages' words. It changes
-nothing. Sign-in is the gateway's, as for the pages. Photos are the pages' own ``/img/<name>``,
+nothing here: the one write is fieldkit's own, a phone adding or removing itself for alerts
+(``/api/v1/devices/{token}``). Sign-in is the gateway's, as for the pages. Photos are the pages' own ``/img/<name>``,
 sent as paths on this server."""
 
 from __future__ import annotations
