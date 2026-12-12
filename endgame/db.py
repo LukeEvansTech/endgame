@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS buys (
     announced TEXT,
     -- The last deadline reminder a mail carried: 'soon' or 'last'.
     called TEXT,
+    -- The list no longer has it. Kept, so his word on it and its mail history survive.
+    gone INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source, key)
 );
 -- A piece's photo, kept apart from the collection so reloading the records keeps it.

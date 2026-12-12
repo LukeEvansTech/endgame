@@ -451,6 +451,8 @@ def test_a_closed_or_removed_buy_leaves_and_a_failed_read_mails_nothing(env):
     sweep.run(db, s)
     home = TestClient(create_app(s, db), base_url=BASE).get("/").text
     assert "GMK Stays" in home and "GMK Closes" not in home and "GMK Vanishes" not in home
+    # Gone from the list, not from the record: his word on it is kept, and it can come back.
+    assert db.one("SELECT want, gone FROM buys WHERE key = 'b'")["want"] == 1
     assert subject(state) == ["Endgame: 1 closing soon"]
     # A reminder is owed on the last day, but the list cannot be read: nothing goes.
     db.run("UPDATE buys SET ends = ? WHERE key = 'c'", day(1))
@@ -503,3 +505,15 @@ def test_the_list_is_walked_from_both_ends_and_a_vague_launch_does_not_hold_a_bu
     monkeypatch.setattr(groupbuys.collect, "http_get", lambda url: page("orderBy=gbEnd"))
     with pytest.raises(ValueError):  # a list that never ends is a failed read
         READ(TODAY.isoformat())
+
+
+def test_a_never_word_turns_a_buy_down(env):
+    s, db, state = env
+    db.put(sweep.LIKES, {"notes": "", "never": ["novelties"]})
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sweep.run(db, s)
+    state["buys"] += [buy("n", "GMK Novelties Only", 5), buy("y", "GMK Fine", 5)]
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 new group buy"]
+    assert "GMK Fine" in state["html"] and "Novelties" not in state["html"]
+    assert db.one("SELECT want FROM buys WHERE key = 'n'")["want"] == -1

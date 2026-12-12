@@ -130,7 +130,7 @@ def read(today: str) -> list[dict]:
 def store(db: DB, buys: list[dict], today: str) -> int:
     """Record what the list showed and return how many are live. The first read's buys are a
     baseline: never announced. A closed buy is not added, but one already stored is brought
-    up to date, and one the list no longer has is dropped while it still looks open."""
+    up to date, and one the list no longer has is marked gone while it still looks open."""
     stamp = runs.now()
     live = [b for b in buys if b["live"]]
     first = db.one("SELECT 1 FROM buys WHERE source = ? LIMIT 1", SOURCE) is None
@@ -161,8 +161,10 @@ def store(db: DB, buys: list[dict], today: str) -> int:
             "SELECT id, key FROM buys WHERE source = ? AND (ends = '' OR ends >= ?)",
             (SOURCE, today),
         ).fetchall()
-        gone = [(r["id"],) for r in looks_open if r["key"] not in keys]
-        c.executemany("DELETE FROM buys WHERE id = ?", gone)
+        c.executemany(
+            "UPDATE buys SET gone = ? WHERE id = ?",
+            [(r["key"] not in keys, r["id"]) for r in looks_open],
+        )
     return len(live)
 
 
@@ -198,7 +200,8 @@ def find(db: DB, today: dt.date, regions: tuple[str, ...], show: str = "") -> li
     """Buys not yet closed, soonest deadline first, undated last. ``show`` is "mine" (wanted,
     or picked by the model and not turned down), "coming" (not open yet) or everything open."""
     rows = db.all(
-        "SELECT * FROM buys WHERE ends = '' OR ends >= ? ORDER BY ends = '', ends, launch, name",
+        "SELECT * FROM buys WHERE gone = 0 AND (ends = '' OR ends >= ?)"
+        " ORDER BY ends = '', ends, launch, name",
         today.isoformat(),
     )
     day = today.isoformat()

@@ -156,8 +156,15 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
     model = LLM(c.llm_url, c.llm_key, c.llm_model)
     mine, owned = likes(db), collection.owned(db)
     notes = "\n".join(x for x in (mine["notes"], groupbuys.said(db)) if x)
-    live = db.all("SELECT * FROM buys WHERE ends = '' OR ends >= ? ORDER BY ends = '', ends", today)
+    live = db.all(
+        "SELECT * FROM buys WHERE gone = 0 AND (ends = '' OR ends >= ?) ORDER BY ends = '', ends",
+        today,
+    )
     for r in live:
+        # A Never word turns a buy down as he would have: listed still, never mailed or ranked.
+        if r["want"] == 0 and unwanted(r["name"], [], mine["never"]):
+            db.run("UPDATE buys SET want = -1 WHERE id = ?", r["id"])
+            continue
         # Every open buy is owed a photo, whether or not the model has spoken; a failed
         # download is tried again by the next sweep.
         photo = r["photo"]
@@ -303,7 +310,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         picks, rest = rank(db, s, new)
         new_buys: list[dict] = []
         closing: list[dict] = []
-        if not sample and read_buys(db, s, run_id, s.judge_cap - len(new)):
+        # The shops asked the model once for each listing no Never word hid, up to the cap.
+        if not sample and read_buys(db, s, run_id, s.judge_cap - len(picks) - len(rest)):
             today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
             new_buys, closing = groupbuys.due(db, today, s.regions)
         call = bool(new_buys) or groupbuys.uncalled(closing)
@@ -312,7 +320,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         more = len(picks[MAX_PICKS:]) + len(rest[MAX_REST:])
         picks, rest = picks[:MAX_PICKS], rest[:MAX_REST]
         if not notify_on:
-            result = "off" if new else "nothing new"
+            result = "off" if new or call else "nothing new"
         elif picks or rest or call:
             result = send(db, s, run_id, picks, rest, more, new_buys, closing if call else [])
         else:
