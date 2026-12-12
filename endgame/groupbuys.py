@@ -25,6 +25,7 @@ PAGES = 8  # of 300; the undated fill three
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 SOON = 7  # days left at which a buy he would want is called out in the mail
 LAST = 1  # and again
+FRESH = 30  # days an opened buy with no end date is still shown
 
 
 def _plain(v: dict) -> Any:
@@ -51,10 +52,11 @@ def _day(text: str) -> str:
 
 
 def _coming(launch: str, today: str) -> bool:
-    """Whether an undated buy is still to open. Its launch can be a day, a month or
-    "Q1 2027"; one from a past year never opened."""
+    """Whether an undated buy is still to open, or opened so lately that its end may only
+    be unrecorded. Its launch can be a day, a month or "Q1 2027"; one from a past year never
+    opened."""
     if DAY.fullmatch(launch):
-        return launch > today
+        return launch > (dt.date.fromisoformat(today) - dt.timedelta(days=FRESH)).isoformat()
     year = re.search(r"\d{4}", launch)
     return year is not None and year.group() >= today[:4]
 
@@ -182,14 +184,17 @@ def shape(r: Any, today: dt.date, regions: tuple[str, ...]) -> dict:
     days = left(d["ends"], today)
     # Only a real day in the future holds a dated buy back: "Q4 2026" says nothing of today.
     waits = bool(DAY.fullmatch(d["launch"])) and d["launch"] > today.isoformat()
-    if days is None:
+    opened = bool(DAY.fullmatch(d["launch"])) and not waits
+    if days is None and opened:
+        d["when"] = f"Opened {d['launch']}, no end date yet"
+    elif days is None:
         d["when"] = f"Opens {d['launch']}" if d["launch"] else "No dates yet"
     elif waits:
         d["when"] = f"Opens {d['launch']}, ends {d['ends']}"
     else:
         d["when"] = "Ends today" if days == 0 else f"{days} day{'' if days == 1 else 's'} left"
     d["vendors"], d["days"] = vendors, days
-    d["open"] = days is not None and not waits
+    d["open"] = (days is not None or opened) and not waits
     d["link"] = next((v["url"] for v in vendors if v["url"]), "") or d["url"]
     d["shops"] = ", ".join(v["name"] for v in vendors[:3])
     d["mine"] = d["want"] == 1 or (d["liked"] >= 2 and d["want"] != -1)
@@ -218,7 +223,11 @@ def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], l
     second is a reason to send only when one of them has not been called out at this stage."""
     everything = find(db, today, regions) + find(db, today, regions, "coming")
     new = [b for b in everything if b["announced"] is None and b["want"] != -1]
-    closing = [b for b in find(db, today, regions, "mine") if b["open"] and b["days"] <= SOON]
+    closing = [
+        b
+        for b in find(db, today, regions, "mine")
+        if b["days"] is not None and b["open"] and b["days"] <= SOON
+    ]
     return new, closing
 
 

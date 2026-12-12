@@ -365,6 +365,7 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     state["buys"] = [buy("late", "GMK Late", 20), buy("soon", "GMK Soon", 2)]
     state["buys"] += [
         buy("coming", "KAT Coming", 40, launch=10),
+        buy("nd", "KAT No End", None, launch=-2),
         buy("ic", "SA Idea", None, launch=30),
     ]
     sweep.run(db, s)
@@ -374,6 +375,9 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     assert "2 days left" in home and "https://near.example/soon" in home  # his own region first
     coming = client.get("/?show=coming").text
     assert "KAT Coming" in coming and "SA Idea" in coming and "GMK Soon" not in coming
+    # Opened with no end date recorded: open, after the dated ones.
+    assert home.index("GMK Late") < home.index("KAT No End") and "KAT No End" not in coming
+    assert "no end date yet" in home
     assert "GMK" not in client.get("/?show=mine").text
     late = db.one("SELECT id FROM buys WHERE key = 'late'")["id"]
     assert client.post(f"/buy/{late}/want", data={"value": "1"}).status_code == 200
@@ -384,7 +388,7 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     # A closed buy leaves the pages; a failed read changes nothing.
     state["buys"] = None
     sweep.run(db, s)
-    assert db.one("SELECT COUNT(*) n FROM buys")["n"] == 4
+    assert db.one("SELECT COUNT(*) n FROM buys")["n"] == 5
     assert "Want it" in client.get("/").text
 
 
