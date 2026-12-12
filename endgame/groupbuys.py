@@ -1,0 +1,212 @@
+"""Group buys and their deadlines. They are read from KeycapLendar's public keyset list, the
+same one its own page reads: one request for what is still open, one for what is announced.
+
+A buy is shown from its first read; only the mail holds back. The first read is a baseline,
+so its buys are never announced as new, and a buy is marked announced only after the mail
+that carried it went."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from typing import Any
+
+from fieldkit import collect, runs
+from fieldkit.db import DB
+
+SOURCE = "KeycapLendar"
+LIST = (
+    "https://firestore.googleapis.com/v1/projects/keycaplendar/databases/(default)/documents"
+    "/keysets?pageSize=300&orderBy="
+)
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+SOON = 7  # days left at which a buy he would want is called out in the mail
+LAST = 1  # and again
+
+
+def _plain(v: dict) -> Any:
+    """A Firestore value as plain Python."""
+    kind, x = next(iter(v.items()))
+    if kind == "arrayValue":
+        return [_plain(i) for i in x.get("values", [])]
+    if kind == "mapValue":
+        return {k: _plain(i) for k, i in x.get("fields", {}).items()}
+    return x
+
+
+def _web(link: Any) -> str:
+    """The list is other people's text: only a web address is kept as a link."""
+    return link if isinstance(link, str) and link.startswith(("https://", "http://")) else ""
+
+
+def parse(data: Any, today: str) -> list[dict]:
+    """The buys in one answer that are open or still to open. Raises ValueError when the
+    answer is not the list."""
+    if not isinstance(data, dict) or not isinstance(data.get("documents"), list):
+        raise ValueError("not a keyset list")
+    out = []
+    for doc in data["documents"]:
+        f = {k: _plain(v) for k, v in doc.get("fields", {}).items()}
+        ends, launch = str(f.get("gbEnd") or ""), str(f.get("gbLaunch") or "")
+        name = " ".join(str(f.get(k) or "").strip() for k in ("profile", "colorway")).strip()
+        # An undated buy's launch can be a day, a month or "Q1 2027"; one from a past year
+        # never opened.
+        year = re.search(r"\d{4}", launch)
+        if DAY.fullmatch(launch):
+            coming = launch > today
+        else:
+            coming = bool(year) and year.group() >= today[:4]
+        if not name or not ((DAY.fullmatch(ends) and ends >= today) or (not ends and coming)):
+            continue
+        vendors = [
+            {
+                "name": str(v.get("name", "")),
+                "region": str(v.get("region", "")),
+                "url": _web(v.get("storeLink")),
+            }
+            for v in f.get("vendors") or []
+            if isinstance(v, dict)
+        ]
+        designers = f.get("designer") if isinstance(f.get("designer"), list) else []
+        out.append(
+            {
+                "key": doc["name"].rsplit("/", 1)[-1],
+                "name": name[:200],
+                "designer": ", ".join(str(d) for d in designers)[:200],
+                "launch": launch[:10],
+                "ends": ends,
+                "url": _web(f.get("details")),
+                # The stored picture is the original, which is not served; the tracker's own
+                # page asks for this smaller copy.
+                "image": _web(f.get("image")).replace("/o/keysets%2F", "/o/thumbs%2F", 1),
+                "vendors": vendors,
+                "notes": str(f.get("notes") or "")[:2000],
+            }
+        )
+    return out
+
+
+def read(today: str) -> list[dict]:
+    """Every buy that is open or announced. The second request finds the ones with no end
+    date yet, which the first, sorted by end date, puts last."""
+    found: dict[str, dict] = {}
+    for order in ("gbEnd%20desc", "gbLaunch%20desc"):
+        for buy in parse(json.loads(collect.http_get(LIST + order)), today):
+            found.setdefault(buy["key"], buy)
+    if not found:
+        raise ValueError("no group buys in the list")  # an empty read is a failed one here
+    return list(found.values())
+
+
+def store(db: DB, buys: list[dict]) -> None:
+    """Record what the list showed. The first read's buys are a baseline: never announced."""
+    stamp = runs.now()
+    first = db.one("SELECT 1 FROM buys WHERE source = ? LIMIT 1", SOURCE) is None
+    with db.tx() as c:
+        c.executemany(
+            "INSERT INTO buys (source, key, name, designer, launch, ends, url, image, vendors,"
+            " notes, first_seen, last_seen, announced)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(source, key) DO UPDATE SET name = excluded.name,"
+            " designer = excluded.designer, launch = excluded.launch, ends = excluded.ends,"
+            " url = excluded.url, image = excluded.image, vendors = excluded.vendors,"
+            " notes = excluded.notes, last_seen = excluded.last_seen",
+            [
+                (SOURCE, b["key"], b["name"], b["designer"], b["launch"], b["ends"], b["url"])
+                + (b["image"], json.dumps(b["vendors"]), b["notes"], stamp, stamp)
+                + ("baseline" if first else None,)
+                for b in buys
+            ],
+        )
+
+
+def left(ends: str, today: dt.date) -> int | None:
+    """Whole days until a buy closes; None when it has no end date."""
+    return (dt.date.fromisoformat(ends) - today).days if DAY.fullmatch(ends) else None
+
+
+def shape(r: Any, today: dt.date, regions: tuple[str, ...]) -> dict:
+    """A row as the pages and the mail show it."""
+    d = dict(r)
+    vendors = json.loads(d["vendors"])
+    # His own regions first: where he would order from.
+    vendors.sort(key=lambda v: regions.index(v["region"]) if v["region"] in regions else 99)
+    days = left(d["ends"], today)
+    if days is None:
+        d["when"] = f"Opens {d['launch']}" if d["launch"] else "No dates yet"
+    elif d["launch"] > today.isoformat():
+        d["when"] = f"Opens {d['launch']}, ends {d['ends']}"
+    else:
+        d["when"] = "Ends today" if days == 0 else f"{days} day{'' if days == 1 else 's'} left"
+    d["vendors"], d["days"] = vendors, days
+    d["open"] = days is not None and d["launch"] <= today.isoformat()
+    d["link"] = next((v["url"] for v in vendors if v["url"]), "") or d["url"]
+    d["shops"] = ", ".join(v["name"] for v in vendors[:3])
+    d["mine"] = d["want"] == 1 or (d["liked"] >= 2 and d["want"] != -1)
+    return d
+
+
+def find(db: DB, today: dt.date, regions: tuple[str, ...], show: str = "") -> list[dict]:
+    """Buys not yet closed, soonest deadline first, undated last. ``show`` is "mine" (wanted,
+    or picked by the model and not turned down), "coming" (not open yet) or everything open."""
+    rows = db.all(
+        "SELECT * FROM buys WHERE ends = '' OR ends >= ? ORDER BY ends = '', ends, launch, name",
+        today.isoformat(),
+    )
+    out = [shape(r, today, regions) for r in rows]
+    if show == "mine":
+        return [b for b in out if b["mine"]]
+    if show == "coming":
+        return [b for b in out if not b["open"]]
+    return [b for b in out if b["open"]]
+
+
+def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], list[dict]]:
+    """What a mail carries: (new since the last mail, his own closing within a week). The
+    second is a reason to send only when one of them has not been called out at this stage."""
+    everything = find(db, today, regions) + find(db, today, regions, "coming")
+    new = [b for b in everything if b["announced"] is None and b["want"] != -1]
+    closing = [b for b in find(db, today, regions, "mine") if b["open"] and b["days"] <= SOON]
+    return new, closing
+
+
+def stage(buy: dict) -> str:
+    return "last" if buy["days"] <= LAST else "soon"
+
+
+def uncalled(closing: list[dict]) -> bool:
+    return any(b["called"] != stage(b) and b["called"] != "last" for b in closing)
+
+
+def sent(db: DB, new: list[dict], closing: list[dict]) -> None:
+    """The mail went: what it announced and called out is marked, and only that."""
+    with db.tx() as c:
+        c.executemany(
+            "UPDATE buys SET announced = ? WHERE id = ?", [(runs.now(), b["id"]) for b in new]
+        )
+        c.executemany(
+            "UPDATE buys SET called = ? WHERE id = ?", [(stage(b), b["id"]) for b in closing]
+        )
+
+
+def want(db: DB, buy_id: int, value: int) -> bool:
+    """His own word on a buy: 1 wanted, -1 not for him, 0 unsaid. False when there is none."""
+    with db.tx() as c:
+        return c.execute("UPDATE buys SET want = ? WHERE id = ?", (value, buy_id)).rowcount == 1
+
+
+def said(db: DB) -> str:
+    """What he has said about past buys, for the model to rank the next ones against."""
+    yes = [
+        r["name"] for r in db.all("SELECT name FROM buys WHERE want = 1 ORDER BY id DESC LIMIT 40")
+    ]
+    no = [
+        r["name"] for r in db.all("SELECT name FROM buys WHERE want = -1 ORDER BY id DESC LIMIT 40")
+    ]
+    lines = []
+    if yes:
+        lines.append("Group buys he said he wants: " + ", ".join(yes))
+    if no:
+        lines.append("Group buys he said are not for him: " + ", ".join(no))
+    return "\n".join(lines)

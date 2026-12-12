@@ -30,6 +30,34 @@ CREATE TABLE IF NOT EXISTS listings (
     photo TEXT NOT NULL DEFAULT '',
     UNIQUE (source, key)
 );
+-- A group buy and its deadline, from a tracker's list.
+CREATE TABLE IF NOT EXISTS buys (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    designer TEXT NOT NULL DEFAULT '',
+    -- Dates as the tracker gives them: a day, or empty when not yet known.
+    launch TEXT NOT NULL DEFAULT '',
+    ends TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    image TEXT NOT NULL DEFAULT '',
+    vendors TEXT NOT NULL DEFAULT '[]',
+    notes TEXT NOT NULL DEFAULT '',
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    judged TEXT,
+    liked INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    photo TEXT NOT NULL DEFAULT '',
+    -- His own word: 1 wanted, -1 not for him, 0 unsaid.
+    want INTEGER NOT NULL DEFAULT 0,
+    -- When a mail announced it as new ('baseline' for a first read's); NULL until then.
+    announced TEXT,
+    -- The last deadline reminder a mail carried: 'soon' or 'last'.
+    called TEXT,
+    UNIQUE (source, key)
+);
 -- A piece's photo, kept apart from the collection so reloading the records keeps it.
 CREATE TABLE IF NOT EXISTS piece_photos (
     id TEXT PRIMARY KEY,

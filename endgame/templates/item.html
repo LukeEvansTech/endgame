@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ i.item }} · Endgame{% endblock %}
 {% block main %}
-<p class="back"><a href="/">Collection</a></p>
+<p class="back"><a href="/collection">Collection</a></p>
 <h1 class="title">{{ i.item }}</h1>
 {% if i.photo %}<p class="piece-photo"><a href="/img/{{ i.photo }}"><img src="/img/{{ i.photo }}" alt="{{ i.item }}"></a></p>{% endif %}
 <dl class="facts">

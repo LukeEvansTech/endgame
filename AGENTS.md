@@ -5,6 +5,7 @@ holds what the code does not say.
 
 - Pipeline: `endgame/sweep.py` `run()` (sources, store, new since last time, never-words, model, mail
   and alert, then mark seen). The model prompt and verdict parsing: `judge.py`.
+  Group buys and their deadlines (one tracker's public list, read in the same sweep; the home page): `groupbuys.py`.
   The collection: `collection.py`. Sources: `sources.py`. Pages: `web.py` and `templates/`. The phone's JSON (`/api/v1`, read-only but for fieldkit's device registration): `phone.py`;
   its fixtures in `tests/fixtures/phone` are copied into `endgame-ios`, so retake both when a shape changes. The scheduler, storage
   helpers, collectors, mail and metrics come from `fieldkit`; change them there, not here.

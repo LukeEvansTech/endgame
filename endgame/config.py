@@ -16,6 +16,8 @@ class Settings:
     schedule: str
     # Most new listings judged in one sweep; the rest stay new for the next one.
     judge_cap: int
+    # Where he orders from, nearest first: a group buy's shops are listed in this order.
+    regions: tuple[str, ...]
     # Hostnames the pages answer to: ENDGAME_ALLOWED_HOSTS and the public URL; None accepts any.
     hosts: frozenset[str] | None
 
@@ -36,6 +38,11 @@ def load() -> Settings:
         common=common,
         schedule=env_str("ENDGAME_SCHEDULE", "0 7 * * *"),
         judge_cap=env_int("ENDGAME_JUDGE_CAP", 80),
+        regions=tuple(
+            r.strip()
+            for r in env_str("ENDGAME_REGIONS", "United Kingdom,Europe").split(",")
+            if r.strip()
+        ),
         hosts=guard.allowed_hosts(env_str("ENDGAME_ALLOWED_HOSTS"), common.public_url),
     )
     s.img_dir.mkdir(parents=True, exist_ok=True)
