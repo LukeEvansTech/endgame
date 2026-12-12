@@ -40,24 +40,34 @@ def _web(link: Any) -> str:
     return link if isinstance(link, str) and link.startswith(("https://", "http://")) else ""
 
 
+def _day(text: str) -> str:
+    """A real calendar day as the list writes it, or empty: a bad date is no date."""
+    try:
+        return text if DAY.fullmatch(text) and dt.date.fromisoformat(text) else ""
+    except ValueError:
+        return ""
+
+
+def _coming(launch: str, today: str) -> bool:
+    """Whether an undated buy is still to open. Its launch can be a day, a month or
+    "Q1 2027"; one from a past year never opened."""
+    if DAY.fullmatch(launch):
+        return launch > today
+    year = re.search(r"\d{4}", launch)
+    return year is not None and year.group() >= today[:4]
+
+
 def parse(data: Any, today: str) -> list[dict]:
-    """The buys in one answer that are open or still to open. Raises ValueError when the
-    answer is not the list."""
+    """Every named buy in one answer; ``live`` marks the ones open or still to open. Raises
+    ValueError when the answer is not the list."""
     if not isinstance(data, dict) or not isinstance(data.get("documents"), list):
         raise ValueError("not a keyset list")
     out = []
     for doc in data["documents"]:
         f = {k: _plain(v) for k, v in doc.get("fields", {}).items()}
-        ends, launch = str(f.get("gbEnd") or ""), str(f.get("gbLaunch") or "")
+        ends, launch = _day(str(f.get("gbEnd") or "")), str(f.get("gbLaunch") or "")
         name = " ".join(str(f.get(k) or "").strip() for k in ("profile", "colorway")).strip()
-        # An undated buy's launch can be a day, a month or "Q1 2027"; one from a past year
-        # never opened.
-        year = re.search(r"\d{4}", launch)
-        if DAY.fullmatch(launch):
-            coming = launch > today
-        else:
-            coming = year is not None and year.group() >= today[:4]
-        if not name or not ((DAY.fullmatch(ends) and ends >= today) or (not ends and coming)):
+        if not name:
             continue
         vendors = [
             {
@@ -83,26 +93,31 @@ def parse(data: Any, today: str) -> list[dict]:
                 "image": _web(f.get("image")).replace("/o/keysets%2F", "/o/thumbs%2F", 1),
                 "vendors": vendors,
                 "notes": str(f.get("notes") or "")[:2000],
+                "live": ends >= today if ends else _coming(launch, today),
             }
         )
     return out
 
 
 def read(today: str) -> list[dict]:
-    """Every buy that is open or announced. The second request finds the ones with no end
-    date yet, which the first, sorted by end date, puts last."""
+    """The list's newest buys, closed ones included so a stored buy that closed is brought up
+    to date. The second request finds the ones with no end date yet, which the first, sorted
+    by end date, puts last."""
     found: dict[str, dict] = {}
     for order in ("gbEnd%20desc", "gbLaunch%20desc"):
         for buy in parse(json.loads(collect.http_get(LIST + order)), today):
             found.setdefault(buy["key"], buy)
-    if not found:
+    if not any(b["live"] for b in found.values()):
         raise ValueError("no group buys in the list")  # an empty read is a failed one here
     return list(found.values())
 
 
-def store(db: DB, buys: list[dict]) -> None:
-    """Record what the list showed. The first read's buys are a baseline: never announced."""
+def store(db: DB, buys: list[dict], today: str) -> int:
+    """Record what the list showed and return how many are live. The first read's buys are a
+    baseline: never announced. A closed buy is not added, but one already stored is brought
+    up to date, and one the list no longer has is dropped while it still looks open."""
     stamp = runs.now()
+    live = [b for b in buys if b["live"]]
     first = db.one("SELECT 1 FROM buys WHERE source = ? LIMIT 1", SOURCE) is None
     with db.tx() as c:
         c.executemany(
@@ -112,14 +127,28 @@ def store(db: DB, buys: list[dict]) -> None:
             " ON CONFLICT(source, key) DO UPDATE SET name = excluded.name,"
             " designer = excluded.designer, launch = excluded.launch, ends = excluded.ends,"
             " url = excluded.url, image = excluded.image, vendors = excluded.vendors,"
-            " notes = excluded.notes, last_seen = excluded.last_seen",
+            " notes = excluded.notes, last_seen = excluded.last_seen,"
+            # A moved deadline is owed its own reminders.
+            " called = CASE WHEN buys.ends = excluded.ends THEN buys.called END",
             [
                 (SOURCE, b["key"], b["name"], b["designer"], b["launch"], b["ends"], b["url"])
                 + (b["image"], json.dumps(b["vendors"]), b["notes"], stamp, stamp)
                 + ("baseline" if first else None,)
-                for b in buys
+                for b in live
             ],
         )
+        c.executemany(
+            "UPDATE buys SET launch = ?, ends = ?, last_seen = ? WHERE source = ? AND key = ?",
+            [(b["launch"], b["ends"], stamp, SOURCE, b["key"]) for b in buys if not b["live"]],
+        )
+        keys = {b["key"] for b in buys}
+        looks_open = c.execute(
+            "SELECT id, key FROM buys WHERE source = ? AND (ends = '' OR ends >= ?)",
+            (SOURCE, today),
+        ).fetchall()
+        gone = [(r["id"],) for r in looks_open if r["key"] not in keys]
+        c.executemany("DELETE FROM buys WHERE id = ?", gone)
+    return len(live)
 
 
 def left(ends: str, today: dt.date) -> int | None:
@@ -155,7 +184,8 @@ def find(db: DB, today: dt.date, regions: tuple[str, ...], show: str = "") -> li
         "SELECT * FROM buys WHERE ends = '' OR ends >= ? ORDER BY ends = '', ends, launch, name",
         today.isoformat(),
     )
-    out = [shape(r, today, regions) for r in rows]
+    day = today.isoformat()
+    out = [shape(r, today, regions) for r in rows if r["ends"] or _coming(r["launch"], day)]
     if show == "mine":
         return [b for b in out if b["mine"]]
     if show == "coming":

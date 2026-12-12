@@ -137,24 +137,29 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
     return sorted(picks, key=lambda r: -r["liked"]), rest
 
 
-def read_buys(db: DB, s: Settings, run_id: int) -> None:
+def read_buys(db: DB, s: Settings, run_id: int) -> bool:
     """Read the group-buy list, store it and rank what has no verdict yet. A failed read is
-    recorded and changes nothing."""
+    recorded and changes nothing; False then, so nothing is mailed from an old read."""
     began = dt.datetime.now()
     try:
-        buys = groupbuys.read(dt.datetime.now(ZoneInfo(s.common.timezone)).date().isoformat())
+        today = dt.datetime.now(ZoneInfo(s.common.timezone)).date().isoformat()
+        buys = groupbuys.read(today)
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning("group buys not read: %s", type(e).__name__)
         runs.source(db, run_id, groupbuys.SOURCE, error=type(e).__name__)
-        return
+        return False
     seconds = (dt.datetime.now() - began).total_seconds()
-    runs.source(db, run_id, groupbuys.SOURCE, count=len(buys), seconds=seconds)
-    groupbuys.store(db, buys)
+    count = groupbuys.store(db, buys, today)
+    runs.source(db, run_id, groupbuys.SOURCE, count=count, seconds=seconds)
     c = s.common
     model = LLM(c.llm_url, c.llm_key, c.llm_model)
     mine, owned = likes(db), collection.owned(db)
     notes = "\n".join(x for x in (mine["notes"], groupbuys.said(db)) if x)
-    waiting = db.all("SELECT * FROM buys WHERE judged IS NULL ORDER BY ends = '', ends")
+    waiting = db.all(
+        "SELECT * FROM buys WHERE judged IS NULL AND (ends = '' OR ends >= ?)"
+        " ORDER BY ends = '', ends",
+        today,
+    )
     for r in waiting[: s.judge_cap]:  # past the cap a buy waits for the next sweep
         photo = r["photo"]
         if not (photo and (s.img_dir / photo).is_file()):
@@ -176,6 +181,7 @@ def read_buys(db: DB, s: Settings, run_id: int) -> None:
             "UPDATE buys SET liked = ?, reason = ?, photo = ?, judged = ? WHERE id = ?",
             *(liked, reason, photo, runs.now() if got else None, r["id"]),
         )
+    return True
 
 
 def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -297,8 +303,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         picks, rest = rank(db, s, new)
         new_buys: list[dict] = []
         closing: list[dict] = []
-        if not sample:
-            read_buys(db, s, run_id)
+        if not sample and read_buys(db, s, run_id):
             today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
             new_buys, closing = groupbuys.due(db, today, s.regions)
         call = bool(new_buys) or groupbuys.uncalled(closing)

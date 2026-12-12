@@ -301,7 +301,7 @@ def buy(key, name, ends, launch=-5, **more):
     ]
     row = {"key": key, "name": name, "designer": "Someone", "launch": day(launch)}
     row |= {"ends": day(ends) if ends is not None else "", "url": "https://ic.example/" + key}
-    return row | {"image": "", "vendors": vendors, "notes": "Base £100"} | more
+    return row | {"image": "", "vendors": vendors, "notes": "Base £100", "live": True} | more
 
 
 def value(v):
@@ -341,14 +341,15 @@ def test_the_list_is_parsed_to_open_and_coming_buys_with_web_links_only():
             doc("f", profile="SA", colorway="Vague", gbLaunch=f"Q4 {TODAY.year + 1}", gbEnd=""),
         ]
     }
+    data["documents"].append(doc("g", profile="GMK", colorway="No Day", gbEnd="2099-12-32"))
     got = groupbuys.parse(data, TODAY.isoformat())
-    assert [(b["key"], b["name"]) for b in got] == [
-        ("a", "GMK Open"),
-        ("c", "KAT Coming"),
-        ("f", "SA Vague"),
-    ]
+    live = [(b["key"], b["name"]) for b in got if b["live"]]
+    assert live == [("a", "GMK Open"), ("c", "KAT Coming"), ("f", "SA Vague")]
+    # Closed and stale ones are kept, to bring a stored buy up to date; a bad date is no date.
+    assert [b["key"] for b in got if not b["live"]] == ["b", "e", "g"]
+    assert got[-1]["ends"] == ""
     assert got[0]["vendors"] == [{"name": "Near Shop", "region": "United Kingdom", "url": ""}]
-    assert got[1]["url"] == "" and got[0]["image"] == PIC.replace("keysets", "thumbs")
+    assert got[2]["url"] == "" and got[0]["image"] == PIC.replace("keysets", "thumbs")
     for bad in ({}, {"documents": "x"}, []):
         try:
             groupbuys.parse(bad, TODAY.isoformat())
@@ -431,3 +432,39 @@ def test_what_he_said_is_told_to_the_model(env):
     groupbuys.want(db, ids["b"], -1)
     said = groupbuys.said(db)
     assert "wants: GMK Yes" in said and "not for him: GMK No" in said
+
+
+def test_a_closed_or_removed_buy_leaves_and_a_failed_read_mails_nothing(env):
+    s, db, state = env
+    state["buys"] = [
+        buy("a", "GMK Closes", 9),
+        buy("b", "GMK Vanishes", 9),
+        buy("c", "GMK Stays", 9),
+    ]
+    sweep.run(db, s)
+    for r in db.all("SELECT id FROM buys"):
+        groupbuys.want(db, r["id"], 1)
+    # The list now shows one closed early and no longer has another.
+    state["buys"] = [buy("a", "GMK Closes", -1, live=False), buy("c", "GMK Stays", 5)]
+    sweep.run(db, s)
+    home = TestClient(create_app(s, db), base_url=BASE).get("/").text
+    assert "GMK Stays" in home and "GMK Closes" not in home and "GMK Vanishes" not in home
+    assert subject(state) == ["Endgame: 1 closing soon"]
+    # A reminder is owed on the last day, but the list cannot be read: nothing goes.
+    db.run("UPDATE buys SET ends = ? WHERE key = 'c'", day(1))
+    state["buys"] = None
+    sweep.run(db, s)
+    assert len(state["sent"]) == 1
+
+
+def test_a_moved_deadline_is_reminded_again(env):
+    s, db, state = env
+    state["buys"] = [buy("w", "GMK Wanted", 1)]
+    sweep.run(db, s)
+    groupbuys.want(db, db.one("SELECT id FROM buys")["id"], 1)
+    sweep.run(db, s)
+    state["buys"] = [buy("w", "GMK Wanted", 30)]
+    sweep.run(db, s)
+    state["buys"] = [buy("w", "GMK Wanted", 1)]
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 closing soon"] * 2
