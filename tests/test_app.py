@@ -342,7 +342,9 @@ def test_a_shop_feed_is_parsed_to_its_products_and_anything_else_is_refused():
   </entry>
   <entry><id>https://shop.example/products/103</id><title> </title></entry>
 </feed>"""
-    a, b = sweep.sources.parse(feed)
+    got = sweep.sources.parse(feed)
+    assert len(got) == 2
+    a, b = got[0], got[1]
     assert (a.key, a.name, a.price) == ("101", "A Board", "120.00 GBP")
     assert a.url == "https://shop.example/products/a-board"
     assert a.image == "https://cdn.example/a.jpg" and a.tags == ["Keyboards", "New"]

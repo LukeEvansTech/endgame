@@ -47,8 +47,8 @@ def parse(text: str) -> list[collect.Item]:
     """The products in one shop's Atom feed. Raises ValueError when it is not a feed."""
     try:
         feed = ElementTree.fromstring(text)  # nosec B314: no external entities are resolved
-    except ElementTree.ParseError as e:
-        raise ValueError("not a feed") from e
+    except ElementTree.ParseError as err:
+        raise ValueError("not a feed") from err
     if feed.tag != ATOM + "feed":
         raise ValueError("not a feed")
     out = []
