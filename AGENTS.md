@@ -27,7 +27,7 @@ holds what the code does not say.
   listings are never announced.
 - **Do not add evasion of bot checks** (stealth patches, captcha solving). A blocked source is
   recorded as failed and shown in coverage. Luke has said (2026-12-12) that this rule gives way
-  if the shops keep failing: the image's curl already speaks HTTP/1.1 because they refuse it
+  if the shops keep failing: the image already fetches over HTTP/1.1 because they refuse it
   over HTTP/2, and if their reads keep failing with that in place, reading them through a proxy
   or a challenge solver is allowed. Rewrite this rule in the change that adds one.
 - **Every scheduled pipeline alerts on the age of its last success**, not on errors or liveness.
