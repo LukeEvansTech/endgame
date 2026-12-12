@@ -321,43 +321,6 @@ def doc(key, **fields):
     }
 
 
-def test_a_shop_feed_is_parsed_to_its_products_and_anything_else_is_refused():
-    feed = """<?xml version="1.0" encoding="UTF-8"?>
-<feed xml:lang="en" xmlns="http://www.w3.org/2005/Atom"
-  xmlns:s="http://jadedpixel.com/-/spec/shopify">
-  <title>Made-up Shop</title>
-  <entry>
-    <id>https://shop.example/products/101</id>
-    <link rel="alternate" type="text/html" href="https://shop.example/products/a-board"/>
-    <title>A Board</title>
-    <s:type>Keyboards</s:type>
-    <summary type="html">&lt;img width="200" src="https://cdn.example/a.jpg"&gt; text</summary>
-    <s:tag>New</s:tag>
-    <s:variant><title>Black</title><s:price currency="GBP">120.00</s:price></s:variant>
-    <s:variant><title>Silver</title><s:price currency="GBP">140.00</s:price></s:variant>
-  </entry>
-  <entry>
-    <id>https://shop.example/products/102</id>
-    <title>Bare</title>
-  </entry>
-  <entry><id>https://shop.example/products/103</id><title> </title></entry>
-</feed>"""
-    got = sweep.sources.parse(feed)
-    assert len(got) == 2
-    a, b = got[0], got[1]
-    assert (a.key, a.name, a.price) == ("101", "A Board", "120.00 GBP")
-    assert a.url == "https://shop.example/products/a-board"
-    assert a.image == "https://cdn.example/a.jpg" and a.tags == ["Keyboards", "New"]
-    assert (b.key, b.name, b.price, b.url, b.image) == ("102", "Bare", "", "", "")
-    # A refusal page or a sign-in page is a failed read, never an empty shop.
-    for bad in ("Too many requests", "<html><body>hello</body></html>"):
-        try:
-            sweep.sources.parse(bad)
-        except ValueError:
-            continue
-        raise AssertionError(bad)
-
-
 def test_the_list_is_parsed_to_open_and_coming_buys_with_web_links_only():
     shop = {"name": "Near Shop", "region": "United Kingdom", "storeLink": "javascript:alert(1)"}
     data = {

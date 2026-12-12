@@ -1,13 +1,10 @@
-"""The shops this app reads. Every one publishes an Atom feed of its newest products, so no
-page is rendered. Shops behind a bot check are not listed: they are not worked around.
-"""
+"""The shops this app reads. Every one has a Shopify product feed, so no page is rendered.
+Shops behind a bot check are not listed: they are not worked around."""
 
 from __future__ import annotations
 
-import re
 import time
 from typing import Callable
-from xml.etree import ElementTree  # nosec B405: no external entities are resolved
 
 from fieldkit import collect, net
 
@@ -17,67 +14,40 @@ net.set_agent(UA)
 
 Job = tuple[str, Callable[[], list[collect.Item]]]
 
-# Name and shop address.
+# Name, shop address, and the currency its feed prices are in (the feed gives a bare number).
 SHOPS = [
-    ("Prototypist", "https://prototypist.net"),
-    ("Mechboards", "https://mechboards.co.uk"),
-    ("KBDfans", "https://kbdfans.com"),
-    ("Keycult", "https://keycult.com"),
-    ("NovelKeys", "https://novelkeys.com"),
-    ("CannonKeys", "https://cannonkeys.com"),
-    ("Mode Designs", "https://modedesigns.com"),
-    ("Qwertykeys", "https://www.qwertykeys.com"),
-    ("Omnitype", "https://omnitype.com"),
-    ("KeebMonkey", "https://www.keebmonkey.com"),
-    ("RAMA WORKS", "https://ramaworks.store"),
-    ("Zeal PC", "https://zealpc.net"),
-    ("Graystudio", "https://graystudio.club"),
-    ("TypeMachina", "https://typemachina.com"),
-    ("CandyKeys", "https://candykeys.com"),
-    ("Oblotzky Industries", "https://oblotzky.industries"),
-    ("EzKeeb", "https://www.ezkeeb.com"),
+    ("Prototypist", "https://prototypist.net", "GBP"),
+    ("Mechboards", "https://mechboards.co.uk", "GBP"),
+    ("KBDfans", "https://kbdfans.com", "USD"),
+    ("Keycult", "https://keycult.com", "USD"),
+    ("NovelKeys", "https://novelkeys.com", "USD"),
+    ("CannonKeys", "https://cannonkeys.com", "USD"),
+    ("Mode Designs", "https://modedesigns.com", "USD"),
+    ("Qwertykeys", "https://www.qwertykeys.com", "USD"),
+    ("Omnitype", "https://omnitype.com", "USD"),
+    ("KeebMonkey", "https://www.keebmonkey.com", "USD"),
+    ("RAMA WORKS", "https://ramaworks.store", "USD"),
+    ("Zeal PC", "https://zealpc.net", "USD"),
+    ("Graystudio", "https://graystudio.club", "USD"),
+    ("TypeMachina", "https://typemachina.com", "USD"),
+    ("CandyKeys", "https://candykeys.com", "EUR"),
+    ("Oblotzky Industries", "https://oblotzky.industries", "EUR"),
+    ("EzKeeb", "https://www.ezkeeb.com", "HKD"),
 ]
 # Shopify limits one address across all its shops, and answers a quick run of reads with 429.
+# From this address it answers curl 429 over HTTP/2 nearly every time, whatever the pace, and
+# 200 to the same request over HTTP/1.1, so the image's curl is set to HTTP/1.1 (Dockerfile); `echo http1.1 >> ~/.curlrc`
+# does the same on a desk.
 PAUSE = 8
-ATOM = "{http://www.w3.org/2005/Atom}"
-SHOP = "{http://jadedpixel.com/-/spec/shopify}"
 
 
-def parse(text: str) -> list[collect.Item]:
-    """The products in one shop's Atom feed. Raises ValueError when it is not a feed."""
-    try:
-        feed = ElementTree.fromstring(text)  # nosec B314: no external entities are resolved
-    except ElementTree.ParseError as err:
-        raise ValueError("not a feed") from err
-    if feed.tag != ATOM + "feed":
-        raise ValueError("not a feed")
-    out = []
-    for e in feed.iter(ATOM + "entry"):
-        link = e.find(ATOM + "link")
-        price = e.find(f"{SHOP}variant/{SHOP}price")
-        photo = re.search(r'<img[^>]+src="([^"]+)"', e.findtext(ATOM + "summary") or "")
-        kind = [k] if (k := e.findtext(SHOP + "type")) else []
-        tags = [t.text for t in e.iter(SHOP + "tag") if t.text]
-        item = collect.Item(
-            key=(e.findtext(ATOM + "id") or "").rsplit("/", 1)[-1],
-            name=(e.findtext(ATOM + "title") or "").strip(),
-            url=link.get("href", "") if link is not None else "",
-            image=photo.group(1) if photo else "",
-            tags=(kind + tags)[:8],
-        )
-        if price is not None and price.text:
-            item.price = f"{price.text} {price.get('currency', '')}".strip()
-        if item.key and item.name:
-            out.append(item)
-    return out
-
-
-def _read(url: str) -> list[collect.Item]:
-    # shortcut: the feed is a shop's newest 25 products and has no second page, so a shop that
-    # lists more than that between two sweeps loses the rest; sweep more often if that shows.
+def _read(url: str, currency: str) -> list[collect.Item]:
     time.sleep(PAUSE)
-    return parse(collect.http_get(f"{url}/collections/all.atom"))
+    items = collect.shopify(url)
+    for i in items:
+        i.price = f"{i.price} {currency}" if i.price else ""
+    return items
 
 
 def jobs() -> list[Job]:
-    return [(n, lambda u=u: _read(u)) for n, u in SHOPS]  # type: ignore[misc]
+    return [(n, lambda u=u, c=c: _read(u, c)) for n, u, c in SHOPS]  # type: ignore[misc]
