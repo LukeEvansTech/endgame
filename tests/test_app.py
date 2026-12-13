@@ -186,6 +186,26 @@ def test_pages_health_and_metrics(env):
     assert client.get("/img/..%2Fendgame.db").status_code == 404
 
 
+def test_a_crashed_sweep_is_failed_says_so_once_and_shows_in_the_metrics(env, monkeypatch):
+    s, db, _ = env
+    alerts = []
+    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: alerts.append((a, k)) or "sent")
+    monkeypatch.setattr(sweep, "rank", lambda *a: 1 / 0)
+    sweep.run(db, s, notify_on=False)  # quiet when asked to be
+    assert alerts == []
+    run_id = sweep.run(db, s)
+    row = db.one("SELECT status, error FROM runs WHERE id = ?", run_id)
+    assert (row["status"], row["error"]) == ("failed", "ZeroDivisionError")
+    (args, kwargs) = alerts[0]
+    # The error's name only: its message may quote a shop.
+    assert args[1:4] == ("Problem: the sweep crashed", "ZeroDivisionError", s.common.link("/runs"))
+    assert kwargs["collapse"] == "sweep-crashed" and len(alerts) == 1
+    body = TestClient(create_app(s, db), base_url=BASE).get("/metrics").text
+    assert 'fieldkit_run_last_status{status="failed"} 1' in body
+    assert "fieldkit_run_last_failure_timestamp_seconds " in body
+    assert "endgame_last_success_timestamp_seconds 0" in body  # a failed run is no success
+
+
 def test_pages_and_mail_use_the_shared_design_and_load_nothing_from_elsewhere(env):
     s, db, state = env
     sweep.run(db, s)
