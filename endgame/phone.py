@@ -21,6 +21,7 @@ NO_LISTINGS = (
 )
 WATCH_OFF = "The watch for new listings is off, so no shop is being read."
 NOT_LOADED = ("No collection yet", "The collection is loaded on the web app's Runs page.")
+HIDDEN = ("Nothing to show", "Cancelled orders are hidden. Settings shows them again.")
 NO_MATCH = ("Nothing matches", "Reset the filters or clear the search to see more.")
 NO_ORDERS = ("Nothing on order", "Nothing is on order or waiting to be chased.")
 
@@ -122,6 +123,8 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         figure, note = total(items)
         filtered = bool(show or category or vendor or q.strip())
         nothing = NO_MATCH if filtered else ("No pieces", "")
+        if hide == "cancelled" and not filtered:
+            nothing = HIDDEN
         return {
             "loaded": bool(everything),
             "pieces": len(items),
