@@ -25,11 +25,11 @@ holds what the code does not say.
   listings and its mail did not fail.
 - **The first sweep is a baseline.** So is the first read of a source added later. Baseline
   listings are never announced.
-- **Do not add evasion of bot checks** (stealth patches, captcha solving). A blocked source is
-  recorded as failed and shown in coverage. Luke has said (2026-12-12) that this rule gives way
-  if the shops keep failing: the image already fetches over HTTP/1.1 because they refuse it
-  over HTTP/2, and if their reads keep failing with that in place, reading them through a proxy
-  or a challenge solver is allowed. Rewrite this rule in the change that adds one.
+- **The shops are read with a browser's TLS handshake, and nothing more is evaded.** Their host
+  refuses other clients by handshake, whatever the pace or address, so Luke allowed this one
+  workaround (2026-12-13): `sources.py` asks through `curl_cffi` and still names the app in its
+  User-Agent. No captcha solving, no proxy rotation and no rendered browser without his word. A
+  source that is still blocked is recorded as failed and shown in coverage.
 - **Every scheduled pipeline alerts on the age of its last success**, not on errors or liveness.
 - **What Luke owns, paid and likes is not in this repository.** The collection is loaded into the
   database (`python -m endgame load`, or the Log page) and the likes are typed into the app. Tests use made-up records only.

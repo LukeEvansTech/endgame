@@ -1,11 +1,13 @@
 """The shops this app reads. Every one has a Shopify product feed, so no page is rendered.
-Shops behind a bot check are not listed: they are not worked around."""
+The feed is asked for with a browser's TLS handshake and this app's own name: see ``_read``."""
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Callable
 
+from curl_cffi import requests as browser
 from fieldkit import collect, net
 
 # Say who is asking; a shop that refuses this client is not read at all.
@@ -35,15 +37,36 @@ SHOPS = [
     ("EzKeeb", "https://www.ezkeeb.com", "HKD"),
 ]
 # Shopify limits one address across all its shops, and answers a quick run of reads with 429.
-# From this address it answers curl 429 over HTTP/2 nearly every time, whatever the pace, and
-# 200 to the same request over HTTP/1.1, so the image's curl is set to HTTP/1.1 (Dockerfile); `echo http1.1 >> ~/.curlrc`
-# does the same on a desk.
 PAUSE = 8
 
 
 def _read(url: str, currency: str) -> list[collect.Item]:
+    """One shop's products. Shopify answers 429 by the client's TLS handshake, whatever the pace
+    or address: curl and Python are refused, a browser is not. So the handshake is a browser's;
+    the User-Agent still says who is asking."""
     time.sleep(PAUSE)
-    items = collect.shopify(url)
+    # With stream, the client's timeout is for a stalled read, not the whole one: keep a clock.
+    late = time.monotonic() + 60
+    got = browser.get(
+        f"{url}/products.json?limit=250",
+        impersonate="chrome",
+        headers={"User-Agent": UA},
+        timeout=40,
+        stream=True,
+    )
+    try:
+        if got.status_code != 200:
+            raise collect.CollectError(f"HTTP {got.status_code}")
+        body = b""
+        for chunk in got.iter_content():
+            body += chunk
+            if len(body) > collect.MAX_BODY:
+                raise collect.CollectError("feed over the size limit")
+            if time.monotonic() > late:
+                raise collect.CollectError("feed too slow")
+    finally:
+        got.close()
+    items = collect.shopify_items(json.loads(body), url)
     for i in items:
         i.price = f"{i.price} {currency}" if i.price else ""
     return items

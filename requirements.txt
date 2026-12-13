@@ -13,7 +13,10 @@ apprise==2.4.0
 certifi==2026.11.20
     # via
     #   apprise
+    #   curl-cffi
     #   requests
+cffi==2.1.1
+    # via curl-cffi
 charset-normalizer==3.5.3
     # via requests
 click==8.5.1
@@ -22,6 +25,8 @@ click==8.5.1
     #   uvicorn
 croniter==7.0.0
     # via fieldkit
+curl-cffi==0.17.1
+    # via -r requirements.in
 fastapi==0.167.0
     # via
     #   -r requirements.in
@@ -48,6 +53,8 @@ opentelemetry-api==1.46.1
     # via fastapi
 pillow==13.0.0
     # via fieldkit
+pycparser==3.12
+    # via cffi
 pydantic==2.14.4
     # via fastapi
 pydantic-core==2.50.5
