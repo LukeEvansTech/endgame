@@ -1,15 +1,12 @@
-{% extends "base.html" %}
-{% block title %}Likes · Endgame{% endblock %}
+{% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}
+{% block title %}Likes{% endblock %}
 {% block main %}
-{% if saved %}<p class="status"><span><i class="dot ok"></i>Saved. The next sweep ranks new listings against these.</span></p>{% endif %}
-<form class="likes" method="post" action="/likes">
+<form class="stack" method="post" action="/likes">
   <input type="hidden" name="was" value="{{ was }}">
-  <h2 class="rule-head"><span>Notes for the judge</span></h2>
-  <label class="field"><span>In your own words: what you buy and what you do not. New listings are ranked against these and against the collection.</span>
-    <textarea class="input" name="notes" rows="8">{{ p.notes }}</textarea></label>
-  <h2 class="rule-head"><span>Never</span></h2>
-  <label class="field"><span>Words that hide a listing when its title or tags carry one, separated by commas</span>
-    <textarea class="input" name="never" rows="2">{{ p.never | join(', ') }}</textarea></label>
-  <button class="btn primary" type="submit">Save</button>
+  {{ fkp.page_head("Notes for the judge") }}
+  {{ fkp.textarea("notes", "In your own words: what you buy and what you do not. New listings are ranked against these and against the collection.", p.notes, 8) }}
+  {{ fkp.page_head("Never") }}
+  {{ fkp.textarea("never", "Words that hide a listing when its title or tags carry one, separated by commas", p.never | join(', '), 2, spellcheck=false) }}
+  <div class="acts wrap"><button class="btn primary" type="submit">Save</button></div>
 </form>
 {% endblock %}

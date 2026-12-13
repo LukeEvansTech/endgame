@@ -1,16 +1,24 @@
-{% extends "base.html" %}
+{% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}
 {% from "_row.html" import row %}
-{% block title %}On order · Endgame{% endblock %}
+{% block title %}On order{% endblock %}
 {% block main %}
 {% if not count %}
-<div class="panel"><div class="state"><p class="muted">Nothing is on order or waiting to be chased.</p></div></div>
+<div class="panel">{{ fkp.empty("Nothing is on order or waiting to be chased") }}</div>
 {% else %}
-<div class="lead">
-  <p class="count"><b>{{ count }}</b><span>order{{ '' if count == 1 else 's' }} not yet on the shelf<br>{{ total | gbp }} paid so far</span></p>
+<div class="stats">
+  {{ fkp.stat("Order not yet on the shelf" if count == 1 else "Orders not yet on the shelf", count) }}
+  {{ fkp.stat("Paid so far", total | gbp) }}
 </div>
 {% for state, items in by_state.items() %}
-<h2 class="rule-head"><span>{{ state }}</span><span class="n">{{ items | length }}</span></h2>
-<ul class="rows">{% for i in items %}{{ row(i) }}{% endfor %}</ul>
+<section class="panel">
+  {{ fkp.panel_head(state, items | length) }}
+  <div class="scroll" tabindex="0" role="region" aria-label="{{ state }}">
+    <table>
+      <thead><tr><th>Record</th><th>Item</th><th>Seller</th><th class="r">Paid</th><th>State</th></tr></thead>
+      <tbody>{% for i in items %}{{ row(i) }}{% endfor %}</tbody>
+    </table>
+  </div>
+</section>
 {% endfor %}
 {% endif %}
 {% endblock %}
