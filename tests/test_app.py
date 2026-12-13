@@ -192,11 +192,11 @@ def test_a_crashed_sweep_is_failed_says_so_once_and_shows_in_the_metrics(env, mo
     monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: alerts.append((a, k)) or "sent")
     monkeypatch.setattr(sweep, "rank", lambda *a: 1 / 0)
     sweep.run(db, s, notify_on=False)  # quiet when asked to be
-    assert alerts == []
+    assert not alerts
     run_id = sweep.run(db, s)
     row = db.one("SELECT status, error FROM runs WHERE id = ?", run_id)
     assert (row["status"], row["error"]) == ("failed", "ZeroDivisionError")
-    (args, kwargs) = alerts[0]
+    args, kwargs = alerts[0]
     # The error's name only: its message may quote a shop.
     assert args[1:4] == ("Problem: the sweep crashed", "ZeroDivisionError", s.common.link("/runs"))
     assert kwargs["collapse"] == "sweep-crashed" and len(alerts) == 1
