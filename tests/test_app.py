@@ -327,8 +327,13 @@ def test_a_shop_is_read_under_this_apps_name_and_a_refusal_is_a_failed_read(monk
     class Answer:
         status_code = 200
 
-        def json(self):
-            return {"products": [{"id": 7, "title": "A Board", "handle": "a-board"}]}
+        body = b'{"products": [{"id": 7, "title": "A Board", "handle": "a-board"}]}'
+
+        def iter_content(self):
+            yield from (self.body[:9], self.body[9:])
+
+        def close(self):
+            asked["closed"] = True
 
     def get(url, **kw):
         asked.update(kw, url=url)
@@ -340,12 +345,17 @@ def test_a_shop_is_read_under_this_apps_name_and_a_refusal_is_a_failed_read(monk
     assert [(i.key, i.name) for i in got] == [("7", "A Board")]
     assert asked["headers"] == {"User-Agent": sweep.sources.UA}
     assert asked["url"].endswith("/products.json?limit=250")
-    Answer.status_code = 429
-    try:
-        sweep.sources.jobs()[0][1]()
-    except collect.CollectError:
-        return
-    raise AssertionError("a refusal was read as a shop")
+    assert asked["closed"]
+    # A refusal and a feed past the size limit are failed reads.
+    for change in ({"status_code": 429}, {"status_code": 200, "body": b"x" * 99}):
+        monkeypatch.setattr(collect, "MAX_BODY", 50)
+        for k, v in change.items():
+            monkeypatch.setattr(Answer, k, v)
+        try:
+            sweep.sources.jobs()[0][1]()
+        except collect.CollectError:
+            continue
+        raise AssertionError(change)
 
 
 def test_the_list_is_parsed_to_open_and_coming_buys_with_web_links_only():

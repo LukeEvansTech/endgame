@@ -3,6 +3,7 @@ The feed is asked for with a browser's TLS handshake and this app's own name: se
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Callable
 
@@ -44,16 +45,24 @@ def _read(url: str, currency: str) -> list[collect.Item]:
     or address: curl and Python are refused, a browser is not. So the handshake is a browser's;
     the User-Agent still says who is asking."""
     time.sleep(PAUSE)
-    # shortcut: no size cap on the body as fieldkit's fetch has, the shops are the fixed list above.
     got = browser.get(
         f"{url}/products.json?limit=250",
         impersonate="chrome",
         headers={"User-Agent": UA},
         timeout=40,
+        stream=True,
     )
-    if got.status_code != 200:
-        raise collect.CollectError(f"HTTP {got.status_code}")
-    items = collect.shopify_items(got.json(), url)
+    try:
+        if got.status_code != 200:
+            raise collect.CollectError(f"HTTP {got.status_code}")
+        body = b""
+        for chunk in got.iter_content():
+            body += chunk
+            if len(body) > collect.MAX_BODY:
+                raise collect.CollectError("feed over the size limit")
+    finally:
+        got.close()
+    items = collect.shopify_items(json.loads(body), url)
     for i in items:
         i.price = f"{i.price} {currency}" if i.price else ""
     return items
