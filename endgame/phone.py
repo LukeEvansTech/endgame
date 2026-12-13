@@ -114,9 +114,11 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
     )
 
     @app.get("/api/v1/shelf")
-    def shelf(show: str = "", category: str = "", vendor: str = "", q: str = "") -> dict:
+    def shelf(
+        show: str = "", category: str = "", vendor: str = "", q: str = "", hide: str = ""
+    ) -> dict:
         everything = collection.find(db)
-        items = collection.find(db, show, category, vendor, q.strip())
+        items = collection.find(db, show, category, vendor, q.strip(), hide)
         figure, note = total(items)
         filtered = bool(show or category or vendor or q.strip())
         nothing = NO_MATCH if filtered else ("No pieces", "")
@@ -147,9 +149,10 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         category: str = "",
         vendor: str = "",
         q: str = "",
+        hide: str = "",
     ) -> dict[str, Any]:
         page = api.page_number(request)
-        items = collection.find(db, show, category, vendor, q.strip())
+        items = collection.find(db, show, category, vendor, q.strip(), hide)
         start = (page - 1) * api.PER_PAGE
         return api.paged([piece(i) for i in items[start : start + api.PER_PAGE]], page, len(items))
 

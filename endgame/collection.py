@@ -124,8 +124,11 @@ def set_photo(db: DB, piece: str, name: str) -> None:
     )
 
 
-def find(db: DB, show: str = "", category: str = "", vendor: str = "", q: str = "") -> list[dict]:
-    """Records for a page, newest purchase first, undated last."""
+def find(
+    db: DB, show: str = "", category: str = "", vendor: str = "", q: str = "", hide: str = ""
+) -> list[dict]:
+    """Records for a page, newest purchase first, undated last. `hide="cancelled"` leaves the
+    cancelled ones out, unless the page asked for the group they are in."""
     out = []
     for r in db.all(
         "SELECT c.*, COALESCE(p.photo, '') photo FROM collection c LEFT JOIN piece_photos p"
@@ -134,6 +137,8 @@ def find(db: DB, show: str = "", category: str = "", vendor: str = "", q: str = 
         d = dict(r)
         d["group"] = group(d["state"])
         if show and d["group"] != show:
+            continue
+        if hide == "cancelled" and show != "closed" and d["state"].lower().startswith("cancel"):
             continue
         if category and d["category"] != category:
             continue
