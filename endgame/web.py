@@ -10,7 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from fieldkit import design, guard, images, metrics, pages, runs, scheduler
 from fieldkit.db import DB
@@ -265,12 +265,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             raise HTTPException(400, f"not loaded: {type(e).__name__}") from e
         return RedirectResponse("/runs", status_code=303)
 
-    @app.get("/img/{name}")
-    def img(name: str):
-        path = s.img_dir / name
-        if "/" in name or ".." in name or not path.is_file():
-            raise HTTPException(404)
-        return FileResponse(path, media_type="image/jpeg")
+    # every stored picture is named by the hash of its bytes, so a copy never goes stale
+    images.mount(app, s.img_dir)
 
     # The alert reads this gauge: a sweep counts only when it read listings and its mail
     # neither failed nor was switched off with listings waiting.

@@ -242,7 +242,12 @@ def test_a_piece_has_a_page_and_a_photo_that_a_reload_keeps(env):
     )
     assert ok.status_code == 303
     name = db.one("SELECT photo FROM piece_photos WHERE id = ?", first)["photo"]
-    assert client.get(f"/img/{name}").status_code == 200
+    got = client.get(f"/img/{name}")
+    assert got.status_code == 200
+    # a browser and the phone keep it: private, a year, and unchanged is a 304 with no bytes
+    assert got.headers["cache-control"] == "private, max-age=31536000, immutable"
+    again = client.get(f"/img/{name}", headers={"If-None-Match": got.headers["etag"]})
+    assert (again.status_code, again.content) == (304, b"")
     collection.replace(db, RECORDS)  # the records are reloaded; the photo stays
     assert f"/img/{name}" in client.get("/collection").text
 
