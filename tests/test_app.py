@@ -260,7 +260,7 @@ def test_with_the_watch_off_no_sweep_starts_and_the_pages_say_so(env, monkeypatc
 
 
 def test_run_now_starts_a_sweep_once_and_a_missing_page_is_the_shared_one(env):
-    s, db, state = env
+    s, db, _ = env
     client = TestClient(create_app(s, db), base_url=BASE)
     assert client.post("/runs/now", follow_redirects=False).headers["location"] == (
         "/runs?run=started"

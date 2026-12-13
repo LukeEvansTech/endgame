@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 import pytest
-from endgame import collection, config, sweep
+from endgame import collection, config
 from endgame.db import open_db
 from endgame.web import create_app
 from fastapi.testclient import TestClient
