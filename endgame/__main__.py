@@ -4,6 +4,7 @@ python -m endgame serve                 # web UI on :8080 plus the scheduled swe
 python -m endgame sweep [--no-notify]   # one sweep now
 python -m endgame sweep --sample N      # rank the first N per shop; no mail, nothing marked
 python -m endgame load FILE             # replace the collection from collection.json
+python -m endgame push-test             # one test alert to every registered phone
 """
 
 from __future__ import annotations
@@ -14,6 +15,9 @@ import logging
 import os
 import sys
 from pathlib import Path
+
+from fieldkit import push
+from fieldkit.db import DB
 
 from . import collection, config, sweep
 from .db import open_db
@@ -27,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     sw.add_argument("--no-notify", action="store_true")
     sw.add_argument("--sample", type=int, default=0)
     sub.add_parser("load").add_argument("file", type=Path)
+    sub.add_parser("push-test")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     s = config.load()
@@ -40,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
         app = create_app(s, db, start_scheduler=True)
         uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))  # nosec B104
         return 0
+    if a.cmd == "push-test":
+        return push_test(db, s)
     if a.cmd == "load":
         print(f"{collection.replace(db, json.loads(a.file.read_text(encoding='utf-8')))} loaded")
         return 0
@@ -48,6 +55,18 @@ def main(argv: list[str] | None = None) -> int:
     if row is None or row["status"] not in ("success", "partial"):
         return 1
     return 1 if row["alerts"].startswith("failed") else 0
+
+
+def push_test(db: DB, s: config.Settings) -> int:
+    """0 when every phone took the alert, or none is registered."""
+    with db.tx() as c:
+        c.executescript(push.SCHEMA)  # the table the phone's first registration would make
+    if not db.all("SELECT 1 FROM fk_devices LIMIT 1"):
+        print("No devices registered.")
+        return 0
+    results = push.test(db, s.common)
+    print(push.report(results))
+    return 0 if results and all(r.status == 200 for r in results) else 1
 
 
 if __name__ == "__main__":

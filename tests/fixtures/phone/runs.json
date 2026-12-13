@@ -3,8 +3,8 @@
     {
       "id": 1,
       "trigger": "schedule",
-      "started_at": "2026-12-12T14:35:27Z",
-      "finished_at": "2026-12-12T14:35:27Z",
+      "started_at": "2026-12-13T12:21:22Z",
+      "finished_at": "2026-12-13T12:21:22Z",
       "status": "success",
       "listings": 2,
       "alerts": "sent",

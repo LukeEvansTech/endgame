@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import pytest
+from endgame import __main__ as cli
 from endgame import collection, config
 from endgame.db import open_db
 from endgame.web import create_app
@@ -101,7 +102,12 @@ def test_the_collection_reads_as_the_pages_show_it(phone):
     assert page["items"][1]["photo"] == "/img/k1.jpg"
     found = client.get("/api/v1/collection?show=open&q=sample").json()
     assert [i["id"] for i in found["items"]] == ["K3"]
-    assert client.get("/api/v1/shelf?show=open&q=sample").json()["pieces"] == 1
+    one = client.get("/api/v1/shelf?show=open&q=sample").json()
+    assert (one["pieces"], one["pieces_label"], shelf["pieces_label"]) == (1, "Piece", "Pieces")
+    # The words for a screen with nothing on it are the server's.
+    assert client.get("/api/v1/shelf?q=nothing-has-this").json()["empty"]["title"] == (
+        "Nothing matches"
+    )
     piece = client.get("/api/v1/collection/K2").json()
     same("piece", piece)
     assert {"label": "Ships", "value": "Q1 2027"} in piece["facts"]
@@ -111,7 +117,9 @@ def test_orders_are_grouped_by_state(phone):
     client, _ = phone
     orders = client.get("/api/v1/orders").json()
     same("orders", orders)
-    assert (orders["count"], orders["paid"]) == (2, "£145.50")
+    assert (orders["count"], orders["count_label"], orders["paid"]) == (2, "Orders", "£145.50")
+    lines = [i["order_line"] for g in orders["groups"] for i in g["items"]]
+    assert lines == ["Sample Keys", "Example Caps · ships Q1 2027"]
     assert [g["state"] for g in orders["groups"]] == [
         "chase: not shipped",
         "group buy: in production",
@@ -133,8 +141,20 @@ def test_new_shows_judged_listings_and_only_web_links(phone):
         "Odd link": "",
     }
     assert other["items"][0]["price"] == "No price shown"
+    assert picks["items"][0]["caption"] == "Sample Keys · a GMK set"
+    assert other["items"][0]["caption"] == "Sample Keys"
     db.run("DELETE FROM listings")
-    assert "baseline" in client.get("/api/v1/new").json()["note"]
+    nothing = client.get("/api/v1/new").json()
+    assert "baseline" in nothing["note"] and nothing["empty"]["text"] == nothing["note"]
+    db.run("DELETE FROM collection")
+    assert client.get("/api/v1/shelf").json()["empty"]["title"] == "No collection yet"
+    assert client.get("/api/v1/orders").json()["empty"]["title"] == "Nothing on order"
+
+
+def test_push_test_says_when_no_phone_is_registered(phone, capsys):
+    _, db = phone
+    assert cli.push_test(db, config.load()) == 0
+    assert "No devices registered." in capsys.readouterr().out
 
 
 def test_the_shared_routes_and_the_refusals(phone, monkeypatch):

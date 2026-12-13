@@ -1,5 +1,10 @@
 {
   "count": 2,
+  "count_label": "Orders",
+  "empty": {
+    "title": "Nothing on order",
+    "text": "Nothing is on order or waiting to be chased."
+  },
   "paid": "£145.50",
   "groups": [
     {
@@ -15,7 +20,8 @@
           "state": "chase: not shipped",
           "tone": "warn",
           "photo": null,
-          "ships": ""
+          "ships": "",
+          "order_line": "Sample Keys"
         }
       ]
     },
@@ -32,7 +38,8 @@
           "state": "group buy: in production",
           "tone": "warn",
           "photo": null,
-          "ships": "Q1 2027"
+          "ships": "Q1 2027",
+          "order_line": "Example Caps · ships Q1 2027"
         }
       ]
     }
