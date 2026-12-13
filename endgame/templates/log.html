@@ -10,7 +10,7 @@
     <table>
       <thead><tr><th>Started</th><th>Why</th><th>Result</th><th>Mail</th><th>Sources</th></tr></thead>
       <tbody>{% for r, cover in recent %}
-        <tr><td class="num" data-label="Started">{{ fkp.when(r.started) }}</td><td data-label="Why">{{ r.trigger }}</td><td data-label="Result">{{ fkp.run_badge(r.status) }}{% if r.error %} <small class="small">{{ r.error }}</small>{% endif %}</td><td data-label="Mail">{{ r.alerts }}</td><td class="small" data-label="Sources">{{ cover | join(' · ') }}</td></tr>
+        <tr><td class="num" data-label="Started">{{ fkp.when(r.started) }}</td><td data-label="Why">{{ r.trigger }}</td><td data-label="Result">{{ fkp.run_badge(r.status, tone='bad' if (r.alerts or '').startswith('failed') else none) }}{% if r.error %} <small class="small">{{ r.error }}</small>{% endif %}</td><td data-label="Mail">{{ r.alerts }}</td><td class="small" data-label="Sources">{{ cover | join(' · ') }}</td></tr>
       {% endfor %}</tbody>
     </table>
   </div>

@@ -10,7 +10,7 @@
   </td>
   <td data-label="Seller">
     {{ i.vendor or 'Seller not known' }}{% if i.order_ref %} · {{ i.order_ref }}{% endif %}
-    <small class="small">{{ fkp.day(i.bought) if i.bought else 'No date' }}{% if i.projected_ship %} · ships {{ i.projected_ship }}{% endif %}</small>
+    <small class="small">{{ fkp.day(i.bought, true) if i.bought else 'No date' }}{% if i.projected_ship %} · ships {{ i.projected_ship }}{% endif %}</small>
   </td>
   <td class="r num" data-label="Paid">{{ i.gbp_paid | gbp }}{% if i.gbp_is_estimate %} <small class="small">est.</small>{% endif %}</td>
   <td data-label="State">{% if i.group == 'open' %}{{ fkp.badge(i.state, 'warn') }}{% else %}{{ i.state }}{% endif %}</td>

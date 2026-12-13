@@ -12,7 +12,7 @@
   <dt>Maker</dt><dd>{{ i.maker or 'Not set' }}</dd>
   <dt>Seller</dt><dd>{{ i.vendor or 'Not known' }}</dd>
   <dt>Order</dt><dd class="num">{{ i.order_ref or 'No reference' }}</dd>
-  <dt>Bought</dt><dd class="num">{{ fkp.day(i.bought) if i.bought else 'No date' }}</dd>
+  <dt>Bought</dt><dd class="num">{{ fkp.day(i.bought, true) if i.bought else 'No date' }}</dd>
   <dt>Paid</dt><dd class="num">{{ i.gbp_paid | gbp }}{% if i.gbp_is_estimate %} <span class="small">(estimate from another currency)</span>{% endif %}</dd>
   <dt>Seller says</dt><dd>{{ i.seller_status or 'Nothing on record' }}</dd>
   <dt>Ships</dt><dd>{{ i.projected_ship or 'No estimate on record' }}</dd>
