@@ -281,6 +281,9 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         s.common.version,
         lambda: runs.last_success(db, delivered),
         lambda: {"listings": db.one("SELECT COUNT(*) n FROM listings")["n"]},
+        db=db,
+        schedule=s.schedule if s.watch_on else "",
+        tz=s.common.timezone,
     )
     phone.mount(app, db, s, delivered)
 
