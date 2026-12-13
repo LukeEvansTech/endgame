@@ -15,6 +15,24 @@ holds what the code does not say.
 - Before pushing: `python -m pytest -q`, then black, isort, flake8, pylint, ruff and mypy with
   the configs in `.github/linters/`.
 
+## Different from the shared shape, on purpose
+
+- **The home page is Group buys**, not the newest finds: a buy has a closing date and a new
+  listing does not, so the page that opens first is the one with deadlines on it.
+- **`ENDGAME_SCHEDULE=off` turns the watch off.** The collection and the group buys are useful
+  with no shop being read. The Runs page then says so and has no run-now button.
+- **`/img/{name}` answers without sign-in**, because the mail shows the same photos and a mail
+  client cannot sign in. It serves stored photos by name and nothing else.
+- **`/import` and `/likes` are this app's own writes** (the collection file, the taste notes);
+  both are behind the same-origin check. The import form sits under the shared Runs page.
+- **Extra modules** `collection.py`, `groupbuys.py` and `phone.py`: the collection and the group
+  buys are not listings from a sweep, and the phone's routes are kept out of `web.py`.
+- **A quiet week still gets one mail**, so silence is never mistaken for a broken watch.
+  `sweep --sample N` ranks the first N listings of each shop as a preview: no mail, nothing
+  marked seen.
+- **A tapped alert opens the phone's New tab**, not one listing: the phone has no screen for a
+  single listing, its tile opens the shop.
+
 ## Review rules
 
 - **Mark sent only after the send succeeded.** `seen.commit` runs after `deliver` returned
