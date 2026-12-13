@@ -11,9 +11,8 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, guard, images, metrics, runs, scheduler
+from fieldkit import design, guard, images, metrics, pages, runs, scheduler
 from fieldkit.db import DB
 
 from . import collection, groupbuys, phone, sweep
@@ -26,17 +25,15 @@ PHOTO_UPLOAD = 25_000_000
 PHOTOS = threading.Lock()
 
 
-def ago(stamp: str | None) -> str:
-    if not stamp:
-        return "never"
-    mins = int((dt.datetime.now(dt.timezone.utc) - runs.parse(stamp)).total_seconds() // 60)
-    if mins < 1:
-        return "just now"
-    if mins < 60:
-        return f"{mins} min ago"
-    if mins < 60 * 36:
-        return f"{mins // 60} h ago"
-    return f"{mins // 1440} days ago"
+SAVED = "Saved. The next sweep ranks new listings against these."
+TABS = [
+    ("buys", "Group buys", "/"),
+    ("shelf", "Collection", "/collection"),
+    ("orders", "On order", "/orders"),
+    ("new", "New", "/new"),
+    ("likes", "Likes", "/likes"),
+    ("log", "Log", "/log"),
+]
 
 
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
@@ -45,24 +42,38 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     app = FastAPI(
         title="endgame", docs_url=None, redoc_url=None, dependencies=[Depends(guard.same_origin)]
     )
-    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     design.mount(app)
 
     guard.warn_if_open(s.hosts)
     app.add_middleware(guard.HostGuard, hosts=s.hosts)
 
     tpl = Jinja2Templates(directory=HERE / "templates")
-    tpl.env.filters.update(ago=ago, gbp=phone.gbp)
+    tpl.env.filters.update(gbp=phone.gbp)
+    pages.register(tpl.env, "endgame", TABS, tz=s.common.timezone)
+
+    def sweep_item() -> tuple[str, str]:
+        """The status line's one item: the watch is off, running, or how the last sweep ended."""
+        if not s.watch_on:
+            return "", "The watch for new listings is off"
+        last = db.one("SELECT * FROM runs WHERE finished IS NOT NULL ORDER BY id DESC")
+        # A sweep whose mail failed is a failure to the owner, whatever it read.
+        failed = last is not None and (last["alerts"] or "").startswith("failed")
+        return pages.run_item(
+            last,
+            sweep.BUSY.is_set(),
+            "Shops checked",
+            "Sweeping now",
+            "Shops not checked yet",
+            tone="bad" if failed else None,
+        )
 
     def page(request: Request, name: str, nav: str, **ctx):
         base = {
             "nav": nav,
             "version": s.common.version,
-            "running": sweep.BUSY.is_set(),
-            "watch_on": s.watch_on,
             "sign_out_url": s.common.sign_out_url,
-            "last_run": db.one("SELECT * FROM runs WHERE finished IS NOT NULL ORDER BY id DESC"),
-            "open_count": len(collection.find(db, show="open")),
+            "sweep_item": sweep_item(),
+            "counts": {"orders": len(collection.find(db, show="open")) or None},
         }
         return tpl.TemplateResponse(request, name, base | ctx)
 
@@ -149,7 +160,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             "likes",
             p=sweep.likes_from(stored),
             was=sweep.likes_version(stored),
-            saved=saved,
+            notices=[("ok", SAVED)] if saved else [],
         )
 
     @app.post("/likes")
@@ -201,7 +212,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             "log",
             recent=[(r, runs.coverage(db, r["id"])) for r in recent],
             next_at=scheduler.next_time(s.schedule, s.common.timezone) if s.watch_on else None,
-            counts={
+            running=sweep.BUSY.is_set(),
+            stored={
                 "collection": db.one("SELECT COUNT(*) n FROM collection")["n"],
                 "listings": db.one("SELECT COUNT(*) n FROM listings")["n"],
             },
