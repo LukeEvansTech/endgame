@@ -7,6 +7,6 @@
   {{ fkp.textarea("notes", "In your own words: what you buy and what you do not. New listings are ranked against these and against the collection.", p.notes, 8) }}
   {{ fkp.page_head("Never") }}
   {{ fkp.textarea("never", "Words that hide a listing when its title or tags carry one, separated by commas", p.never | join(', '), 2, spellcheck=false) }}
-  <div class="acts wrap"><button class="btn primary" type="submit">Save</button></div>
+  <div class="acts wrap">{{ fkp.button("Save", "primary") }}</div>
 </form>
 {% endblock %}
