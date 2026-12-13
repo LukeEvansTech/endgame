@@ -156,4 +156,4 @@ def test_the_shared_routes_and_the_refusals(phone, monkeypatch):
     off = TestClient(create_app(config.load(), db), base_url="https://endgame.example.test")
     assert off.get("/api/v1/status").json()["next_run_at"] is None
     assert "watch for new listings is off" in off.get("/api/v1/new").json()["note"]
-    assert sweep.BUSY.is_set() is False
+    assert runs.busy(db) is False

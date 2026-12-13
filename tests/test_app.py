@@ -6,6 +6,7 @@ import io
 import json
 import os
 import secrets
+import time
 
 import pytest
 from endgame import collection, config, groupbuys, judge, sweep
@@ -173,7 +174,7 @@ def test_pages_health_and_metrics(env):
     s, db, _ = env
     sweep.run(db, s)
     client = TestClient(create_app(s, db), base_url=BASE)
-    for path in ("/", "/collection", "/orders", "/new", "/likes", "/log"):
+    for path in ("/", "/collection", "/orders", "/new", "/likes", "/runs"):
         assert client.get(path).status_code == 200
     assert client.get("/health").json()["ok"] is True
     body = client.get("/metrics").text
@@ -253,9 +254,32 @@ def test_with_the_watch_off_no_sweep_starts_and_the_pages_say_so(env, monkeypatc
     off = config.load()
     monkeypatch.setattr(sweep, "run", lambda *a, **k: pytest.fail("a sweep started"))
     client = TestClient(create_app(off, db, start_scheduler=True), base_url=BASE)
-    assert "The watch is off" in client.get("/log").text
-    assert "Check the shops now" not in client.get("/log").text
-    assert client.post("/sweep").status_code == 409
+    assert "The watch for new listings is off" in client.get("/runs").text
+    assert "Run now" not in client.get("/runs").text
+    assert client.post("/runs/now").status_code in (404, 405)
+
+
+def test_run_now_starts_a_sweep_once_and_a_missing_page_is_the_shared_one(env):
+    s, db, state = env
+    client = TestClient(create_app(s, db), base_url=BASE)
+    assert client.post("/runs/now", follow_redirects=False).headers["location"] == (
+        "/runs?run=started"
+    )
+    for _ in range(100):  # the sweep is on its own thread
+        if db.one("SELECT 1 FROM runs WHERE finished IS NOT NULL"):
+            break
+        time.sleep(0.05)
+    assert db.one("SELECT trigger FROM runs")["trigger"] == "manual"
+    # While a sweep holds the lock a second press starts nothing.
+    with runs.only(db) as mine:
+        assert mine
+        busy = client.post("/runs/now", follow_redirects=False)
+    assert busy.headers["location"] == "/runs?run=busy"
+    assert db.one("SELECT COUNT(*) n FROM runs")["n"] == 1
+    assert client.get("/log", follow_redirects=False).headers["location"] == "/runs"
+    missing = client.get("/item/none", headers={"accept": "text/html"})
+    assert missing.status_code == 404 and "Piece not found" in missing.text
+    assert "Open the Collection" in missing.text
 
 
 def test_sign_out_shows_only_when_set_and_no_page_shows_a_credential(env, monkeypatch):
@@ -276,7 +300,7 @@ def test_sign_out_shows_only_when_set_and_no_page_shows_a_credential(env, monkey
         "/orders",
         "/new",
         "/likes",
-        "/log",
+        "/runs",
         "/item/K1",
         "/metrics",
         "/health",

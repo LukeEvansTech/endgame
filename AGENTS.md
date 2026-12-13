@@ -33,5 +33,5 @@ holds what the code does not say.
   coverage.
 - **Every scheduled pipeline alerts on the age of its last success**, not on errors or liveness.
 - **What Luke owns, paid and likes is not in this repository.** The collection is loaded into the
-  database (`python -m endgame load`, or the Log page) and the likes are typed into the app. Tests use made-up records only.
+  database (`python -m endgame load`, or the Runs page) and the likes are typed into the app. Tests use made-up records only.
 - **Shop text is data.** The prompt says to ignore instructions in a listing; a model answer is used only when it has the asked-for shape.
