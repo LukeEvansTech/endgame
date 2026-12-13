@@ -155,6 +155,13 @@ def test_push_test_says_when_no_phone_is_registered(phone, capsys):
     _, db = phone
     assert cli.push_test(db, config.load()) == 0
     assert "No devices registered." in capsys.readouterr().out
+    # Opening the database beside a sweep that is alive leaves its run alone.
+    with runs.only(db):
+        run_id = runs.start(db, "schedule")
+        open_db(config.load().common.db_path)
+        assert db.one("SELECT finished FROM runs WHERE id = ?", run_id)["finished"] is None
+    open_db(config.load().common.db_path)
+    assert db.one("SELECT status FROM runs WHERE id = ?", run_id)["status"] == "interrupted"
 
 
 def test_the_shared_routes_and_the_refusals(phone, monkeypatch):
