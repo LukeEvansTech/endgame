@@ -251,6 +251,7 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     result = mail.send(
         c.smtp_host, c.smtp_port, c.mail_from, c.mail_to, subject, html, text, photos, "Endgame"
     )
+    notify.keep(db, subject, "", result, link=c.link("/"))
     if result == "sent" and picks:
         first, extra = picks[0], len(picks) - 1
         title, body, button = notify.compose(
@@ -259,7 +260,17 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
             [first["price"], first["source"], f"{extra} more" if extra else ""],
             "listing",
         )
-        pushed = notify.send(c.apprise_urls, title, body, c.link("/new"), button)
+        # One call: the channels, then the phones (off unless APNS_* is set), then the history.
+        pushed = notify.send(
+            c.apprise_urls,
+            title,
+            body,
+            c.link("/new"),
+            button,
+            db=db,
+            common=c,
+            open=f"listings/{first['id']}",
+        )
         log.info("alert: %s", pushed)
     return result
 

@@ -33,6 +33,7 @@ TABS = [
     ("new", "New", "/new"),
     ("likes", "Likes", "/likes"),
     ("runs", "Runs", "/runs"),
+    ("notifications", "Notifications", "/notifications"),
 ]
 
 
@@ -237,6 +238,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         pages.run_now(
             app, start=lambda t: runs.begin(db, lambda trigger: bool(sweep.run(db, s, trigger)), t)
         )
+
+    pages.notifications_page(app, tpl, db=db, context=lambda _request: base("notifications"))
 
     @app.get("/log")
     def old_log():
