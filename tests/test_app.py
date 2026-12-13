@@ -482,7 +482,11 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     assert "GMK" not in client.get("/?show=mine").text
     late = db.one("SELECT id FROM buys WHERE key = 'late'")["id"]
     assert client.post(f"/buy/{late}/want", data={"value": "1"}).status_code == 200
-    assert "GMK Late" in client.get("/?show=mine").text
+    mine = client.get("/?show=mine").text
+    assert "GMK Late" in mine
+    # The wanted buy's toggle stands pressed and would clear it; the other would set its own.
+    assert 'name="value" value="0" aria-pressed="true">Want it<' in mine
+    assert 'name="value" value="-1" aria-pressed="false">Not for me<' in mine
     assert client.post(f"/buy/{late}/want", data={"value": "5"}).status_code == 404
     assert client.post("/buy/999/want", data={"value": "1"}).status_code == 404
     assert client.get("/?show=nope").status_code == 404

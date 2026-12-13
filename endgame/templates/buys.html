@@ -20,8 +20,8 @@
     <form class="rating" method="post" action="/buy/{{ b.id }}/want">
       <input type="hidden" name="back" value="{{ show }}">
       <div class="acts wrap">
-        <button class="btn" name="value" value="{{ 0 if b.want == 1 else 1 }}" aria-pressed="{{ 'true' if b.want == 1 else 'false' }}">Want it</button>
-        <button class="btn" name="value" value="{{ 0 if b.want == -1 else -1 }}" aria-pressed="{{ 'true' if b.want == -1 else 'false' }}">Not for me</button>
+        {{ fkp.button("Want it", name="value", value=0 if b.want == 1 else 1, pressed=b.want == 1) }}
+        {{ fkp.button("Not for me", name="value", value=0 if b.want == -1 else -1, pressed=b.want == -1) }}
       </div>
     </form>
   </li>
