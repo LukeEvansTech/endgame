@@ -8,6 +8,7 @@
           "id": 1,
           "name": "GMK Invented R2",
           "source": "Sample Keys",
+          "caption": "Sample Keys · a GMK set",
           "url": "https://shop.example/a",
           "price": "£120.00",
           "reason": "a GMK set",
@@ -24,6 +25,7 @@
           "id": 2,
           "name": "Board Two",
           "source": "Sample Keys",
+          "caption": "Sample Keys",
           "url": "https://shop.example/b",
           "price": "No price shown",
           "reason": "",
@@ -34,6 +36,7 @@
           "id": 3,
           "name": "Odd link",
           "source": "Example Caps",
+          "caption": "Example Caps",
           "url": "",
           "price": "$40",
           "reason": "",
@@ -43,5 +46,9 @@
       ]
     }
   ],
-  "note": "No new listings to show yet. A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new."
+  "note": "No new listings to show yet. A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new.",
+  "empty": {
+    "title": "Nothing new yet",
+    "text": "No new listings to show yet. A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new."
+  }
 }

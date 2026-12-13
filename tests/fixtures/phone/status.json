@@ -6,8 +6,8 @@
   "last_run": {
     "id": 1,
     "trigger": "schedule",
-    "started_at": "2026-12-12T14:35:27Z",
-    "finished_at": "2026-12-12T14:35:27Z",
+    "started_at": "2026-12-13T12:21:22Z",
+    "finished_at": "2026-12-13T12:21:22Z",
     "status": "success",
     "listings": 2,
     "alerts": "sent",
@@ -25,8 +25,8 @@
     "tone": "ok",
     "summary": "2 listings read."
   },
-  "last_success_at": "2026-12-12T14:35:27Z",
-  "next_run_at": "2026-12-13T07:00:00Z",
+  "last_success_at": "2026-12-13T12:21:22Z",
+  "next_run_at": "2026-12-14T07:00:00Z",
   "title": "Last run succeeded",
   "tone": "ok",
   "note": null,
@@ -34,19 +34,19 @@
     {
       "label": "Last run",
       "value": "Succeeded",
-      "at": "2026-12-12T14:35:27Z",
+      "at": "2026-12-13T12:21:22Z",
       "tone": "ok"
     },
     {
-      "label": "Last success",
+      "label": "Last delivered",
       "value": null,
-      "at": "2026-12-12T14:35:27Z",
+      "at": "2026-12-13T12:21:22Z",
       "tone": "plain"
     },
     {
       "label": "Next run",
       "value": null,
-      "at": "2026-12-13T07:00:00Z",
+      "at": "2026-12-14T07:00:00Z",
       "tone": "plain"
     },
     {

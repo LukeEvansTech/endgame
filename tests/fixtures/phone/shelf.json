@@ -1,6 +1,11 @@
 {
   "loaded": true,
   "pieces": 4,
+  "pieces_label": "Pieces",
+  "empty": {
+    "title": "No pieces",
+    "text": ""
+  },
   "paid": "£545.50",
   "paid_note": "2 with no price on record",
   "filters": {

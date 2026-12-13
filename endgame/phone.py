@@ -20,6 +20,14 @@ NO_LISTINGS = (
     " the first sweep after it that finds something new."
 )
 WATCH_OFF = "The watch for new listings is off, so no shop is being read."
+NOT_LOADED = ("No collection yet", "The collection is loaded on the web app's Runs page.")
+NO_MATCH = ("Nothing matches", "Reset the filters or clear the search to see more.")
+NO_ORDERS = ("Nothing on order", "Nothing is on order or waiting to be chased.")
+
+
+def empty(title: str, text: str = "") -> dict[str, str]:
+    """What a screen with nothing to list says."""
+    return {"title": title, "text": text}
 
 
 def gbp(value: float | None) -> str:
@@ -79,6 +87,7 @@ def listing(r: Any) -> dict[str, Any]:
         "id": r["id"],
         "name": r["name"],
         "source": r["source"],
+        "caption": " · ".join(x for x in (r["source"], r["reason"]) if x),
         # Shop text is data: only a web address is sent as something to open.
         "url": r["url"] if r["url"].startswith(("https://", "http://")) else "",
         "price": r["price"] or "No price shown",
@@ -109,9 +118,13 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         everything = collection.find(db)
         items = collection.find(db, show, category, vendor, q.strip())
         figure, note = total(items)
+        filtered = bool(show or category or vendor or q.strip())
+        nothing = NO_MATCH if filtered else ("No pieces", "")
         return {
             "loaded": bool(everything),
             "pieces": len(items),
+            "pieces_label": "Piece" if len(items) == 1 else "Pieces",
+            "empty": empty(*(nothing if everything else NOT_LOADED)),
             "paid": figure,
             "paid_note": note,
             "filters": {
@@ -153,10 +166,16 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         items = collection.find(db, show="open")
         by_state: dict[str, list[dict]] = {}
         for i in sorted(items, key=lambda i: (i["state"], i["vendor"], i["bought"])):
-            by_state.setdefault(i["state"], []).append(piece(i) | {"ships": i["projected_ship"]})
+            ships, seller = i["projected_ship"], i["vendor"] or "Seller not known"
+            by_state.setdefault(i["state"], []).append(
+                piece(i)
+                | {"ships": ships, "order_line": f"{seller} · ships {ships}" if ships else seller}
+            )
         figure, _ = total(items)
         return {
             "count": len(items),
+            "count_label": "Order" if len(items) == 1 else "Orders",
+            "empty": empty(*NO_ORDERS),
             "paid": figure,
             "groups": [{"state": k, "items": v} for k, v in by_state.items()],
         }
@@ -177,4 +196,5 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
             "groups": [{"key": k, "word": w, "items": parts[k]} for k, w in NEW_GROUPS.items()],
             # What to say when both parts are empty.
             "note": NO_LISTINGS if s.watch_on else WATCH_OFF,
+            "empty": empty("Nothing new yet", NO_LISTINGS if s.watch_on else WATCH_OFF),
         }
