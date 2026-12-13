@@ -113,6 +113,21 @@ def test_the_collection_reads_as_the_pages_show_it(phone):
     assert {"label": "Ships", "value": "Q1 2027"} in piece["facts"]
 
 
+def test_cancelled_orders_can_be_left_out_unless_their_group_is_asked_for(phone):
+    client, db = phone
+    cancelled = {"id": "K5", "item": "Never Came", "category": "keyboard", "state": "cancelled"}
+    collection.replace(db, RECORDS + [cancelled])
+    assert client.get("/api/v1/shelf").json()["pieces"] == 5
+    assert client.get("/api/v1/shelf?hide=cancelled").json()["pieces"] == 4
+    ids = [i["id"] for i in client.get("/api/v1/collection?hide=cancelled").json()["items"]]
+    assert "K5" not in ids and "K4" in ids  # a refund is not a cancelled order
+    closed = client.get("/api/v1/collection?hide=cancelled&show=closed").json()["items"]
+    assert sorted(i["id"] for i in closed) == ["K4", "K5"]
+    # Nothing but cancelled orders: the empty screen says they are hidden, not that there are none.
+    collection.replace(db, [cancelled])
+    assert "hidden" in client.get("/api/v1/shelf?hide=cancelled").json()["empty"]["text"]
+
+
 def test_orders_are_grouped_by_state(phone):
     client, _ = phone
     orders = client.get("/api/v1/orders").json()
