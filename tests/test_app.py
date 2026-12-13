@@ -180,6 +180,9 @@ def test_pages_health_and_metrics(env):
     body = client.get("/metrics").text
     assert "endgame_listings 2" in body
     assert "endgame_last_success_timestamp_seconds 0" not in body
+    # The series every app shares: the last run from the ledger, the wait from the schedule.
+    assert 'fieldkit_run_last_status{status="success"} 1' in body
+    assert "fieldkit_schedule_interval_seconds 86400" in body
     assert client.get("/img/..%2Fendgame.db").status_code == 404
 
 
