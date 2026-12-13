@@ -282,6 +282,31 @@ def test_run_now_starts_a_sweep_once_and_a_missing_page_is_the_shared_one(env):
     assert "Open the Collection" in missing.text
 
 
+def test_a_mail_and_its_alert_are_kept_in_the_history_and_a_failed_mail_as_failed(env, monkeypatch):
+    s, db, state = env
+    alerts = []
+    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: alerts.append((a, k)) or "sent")
+    sweep.run(db, s)  # the baseline: nothing mailed, nothing kept
+    client = TestClient(create_app(s, db), base_url=BASE)
+    assert "Endgame:" not in client.get("/notifications").text
+    state["shop"].append(item("3", "A Pick"))
+    state["like"] = {"A Pick": (3, "a made-up reason")}
+    sweep.run(db, s)
+    page = client.get("/notifications").text
+    assert "Endgame: 1 for you, 0 other new" in page
+    args, kwargs = alerts[0]
+    assert args[1] == "New for you: A Pick"
+    assert kwargs["db"] is db and kwargs["common"] is s.common
+    pick = db.one("SELECT id FROM listings WHERE key = '3'")["id"]
+    assert kwargs["open"] == f"listings/{pick}"
+    state["shop"].append(item("4", "Another"))
+    state["mail"] = "failed: SMTPException"
+    sweep.run(db, s)
+    kept = client.get("/api/v1/notifications").json()["items"]
+    assert [k["tone"] for k in kept] == ["bad", "ok"]
+    assert len(alerts) == 1  # no alert for a mail that did not go
+
+
 def test_sign_out_shows_only_when_set_and_no_page_shows_a_credential(env, monkeypatch):
     _, db, _ = env
     key, password = secrets.token_hex(12), secrets.token_hex(12)
