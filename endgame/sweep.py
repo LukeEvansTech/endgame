@@ -12,7 +12,6 @@ import hashlib
 import json
 import logging
 import re
-import threading
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -25,7 +24,6 @@ from . import collection, groupbuys, judge, sources
 from .config import Settings
 
 log = logging.getLogger(__name__)
-BUSY = threading.Event()  # this process is sweeping: what the pages show
 ENV = Environment(
     loader=FileSystemLoader([Path(__file__).parent / "templates", design.PATH]),
     autoescape=select_autoescape(["html"]),
@@ -289,11 +287,7 @@ def run(
     with runs.only(db) as mine:  # sweeps never overlap, across processes too
         if not mine:
             return 0
-        BUSY.set()
-        try:
-            return _run(db, s, trigger, notify_on and not sample, sample)
-        finally:
-            BUSY.clear()
+        return _run(db, s, trigger, notify_on and not sample, sample)
 
 
 def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int:

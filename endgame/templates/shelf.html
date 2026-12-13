@@ -3,7 +3,7 @@
 {% block title %}Collection{% endblock %}
 {% block main %}
 {% if empty %}
-<div class="panel">{{ fkp.empty("The collection has not been loaded yet", "Load collection.json on the Log page.", "Open the Log", "/log") }}</div>
+<div class="panel">{{ fkp.empty("The collection has not been loaded yet", "Load collection.json on the Runs page.", "Open Runs", "/runs") }}</div>
 {% else %}
 <div class="stats">
   {{ fkp.stat("Record" if items | length == 1 else "Records", items | length) }}

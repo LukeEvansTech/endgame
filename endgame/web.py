@@ -32,7 +32,7 @@ TABS = [
     ("orders", "On order", "/orders"),
     ("new", "New", "/new"),
     ("likes", "Likes", "/likes"),
-    ("log", "Log", "/log"),
+    ("runs", "Runs", "/runs"),
 ]
 
 
@@ -50,32 +50,39 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters.update(gbp=phone.gbp)
     pages.register(tpl.env, "endgame", TABS, tz=s.common.timezone)
+    pages.errors(app, tpl, version=s.common.version)
+
+    off = ("", "The watch for new listings is off")
+
+    def mail_tone(row) -> str | None:
+        """A sweep whose mail failed is a failure to the owner, whatever it read."""
+        return "bad" if row is not None and (row["alerts"] or "").startswith("failed") else None
 
     def sweep_item() -> tuple[str, str]:
         """The status line's one item: the watch is off, running, or how the last sweep ended."""
         if not s.watch_on:
-            return "", "The watch for new listings is off"
+            return off
         last = db.one("SELECT * FROM runs WHERE finished IS NOT NULL ORDER BY id DESC")
-        # A sweep whose mail failed is a failure to the owner, whatever it read.
-        failed = last is not None and (last["alerts"] or "").startswith("failed")
         return pages.run_item(
             last,
-            sweep.BUSY.is_set(),
+            runs.busy(db),
             "Shops checked",
             "Sweeping now",
             "Shops not checked yet",
-            tone="bad" if failed else None,
+            tone=mail_tone(last),
         )
 
-    def page(request: Request, name: str, nav: str, **ctx):
-        base = {
+    def base(nav: str) -> dict:
+        return {
             "nav": nav,
             "version": s.common.version,
             "sign_out_url": s.common.sign_out_url,
             "sweep_item": sweep_item(),
             "counts": {"orders": len(collection.find(db, show="open")) or None},
         }
-        return tpl.TemplateResponse(request, name, base | ctx)
+
+    def page(request: Request, name: str, nav: str, **ctx):
+        return tpl.TemplateResponse(request, name, base(nav) | ctx)
 
     def today() -> dt.date:
         return dt.datetime.now(ZoneInfo(s.common.timezone)).date()
@@ -85,7 +92,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         """Group buys, the soonest deadline first."""
         shows = {"": "Open now", "mine": "For you", "coming": "Coming up"}
         if show not in shows:
-            raise HTTPException(404)
+            raise pages.not_found("No such list of group buys", "Open Group buys", "/")
         return page(
             request,
             "buys.html",
@@ -98,7 +105,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     @app.post("/buy/{buy_id}/want")
     def buy_want(buy_id: int, value: int = Form(...), back: str = Form("")):
         if value not in (-1, 0, 1) or not groupbuys.want(db, buy_id, value):
-            raise HTTPException(404)
+            raise pages.not_found("Group buy not found", "Open Group buys", "/")
         show = back if back in ("mine", "coming") else ""
         return RedirectResponse(f"/?show={show}#buy-{buy_id}" if show else f"/#buy-{buy_id}", 303)
 
@@ -173,7 +180,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     def item(request: Request, item_id: str):
         found = [i for i in collection.find(db) if i["id"] == item_id]
         if not found:
-            raise HTTPException(404)
+            raise pages.not_found("Piece not found", "Open the Collection", "/collection")
         return page(request, "item.html", "shelf", i=found[0])
 
     def fetch_photos():
@@ -203,21 +210,37 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             raise HTTPException(400, "not an image") from e
         return RedirectResponse(f"/item/{item_id}", status_code=303)
 
-    @app.get("/log", response_class=HTMLResponse)
-    def log_page(request: Request):
-        recent = db.all("SELECT * FROM runs ORDER BY id DESC LIMIT 30")
-        return page(
-            request,
-            "log.html",
-            "log",
-            recent=[(r, runs.coverage(db, r["id"])) for r in recent],
-            next_at=scheduler.next_time(s.schedule, s.common.timezone) if s.watch_on else None,
-            running=sweep.BUSY.is_set(),
-            stored={
+    def runs_context(_request: Request) -> dict:
+        return base("runs") | {
+            "stored": {
                 "collection": db.one("SELECT COUNT(*) n FROM collection")["n"],
                 "listings": db.one("SELECT COUNT(*) n FROM listings")["n"],
             },
+        }
+
+    pages.runs_page(
+        app,
+        tpl,
+        db=db,
+        # The mail's outcome, as the old Log showed it beside each sweep.
+        columns=[("Mail", lambda r: r["alerts"] or "")],
+        schedule=s.schedule if s.watch_on else None,
+        tz=s.common.timezone,
+        tone=mail_tone,
+        template="runs.html",
+        context=runs_context,
+        run_now="/runs/now" if s.watch_on else None,
+        status=None if s.watch_on else lambda _request: [off],
+    )
+    if s.watch_on:
+        # The sweep takes the lock itself; 0 back means another sweep holds it.
+        pages.run_now(
+            app, start=lambda t: runs.begin(db, lambda trigger: bool(sweep.run(db, s, trigger)), t)
         )
+
+    @app.get("/log")
+    def old_log():
+        return RedirectResponse("/runs", status_code=301)
 
     @app.post("/import")
     async def import_data(kind: str = Form("collection"), file: UploadFile | None = None):
@@ -237,14 +260,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                 raise ValueError("unknown kind")
         except ValueError as e:  # JSONDecodeError is one
             raise HTTPException(400, f"not loaded: {type(e).__name__}") from e
-        return RedirectResponse("/log", status_code=303)
-
-    @app.post("/sweep")
-    def sweep_now():
-        if not s.watch_on:
-            raise HTTPException(409, "the watch is off")
-        threading.Thread(target=sweep.run, args=(db, s, "manual"), daemon=True).start()
-        return RedirectResponse("/log", status_code=303)
+        return RedirectResponse("/runs", status_code=303)
 
     @app.get("/img/{name}")
     def img(name: str):
