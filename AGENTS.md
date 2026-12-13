@@ -25,10 +25,11 @@ holds what the code does not say.
   listings and its mail did not fail.
 - **The first sweep is a baseline.** So is the first read of a source added later. Baseline
   listings are never announced.
-- **The shops are read with a browser's TLS handshake, and nothing more is evaded.** Their host
-  refuses other clients by handshake, whatever the pace or address, so Luke allowed this one
-  workaround (2026-12-13): `sources.py` asks through `curl_cffi` and still names the app in its
-  User-Agent. No captcha solving, no proxy rotation and no rendered browser without his word. A
+- **A refused source may be worked around; a captcha is not solved.** The shops' host refuses
+  other clients by handshake, whatever the pace or address, so `sources.py` asks through
+  `curl_cffi` with a browser's TLS handshake and still names the app in its User-Agent. Luke has
+  also allowed a rendered browser and proxy rotation (2026-12-13) for a source that this does
+  not open: use the lightest one that works. Captcha solving stays out without his word. A
   source that is still blocked is recorded as failed and shown in coverage.
 - **Every scheduled pipeline alerts on the age of its last success**, not on errors or liveness.
 - **What Luke owns, paid and likes is not in this repository.** The collection is loaded into the
