@@ -321,6 +321,33 @@ def doc(key, **fields):
     }
 
 
+def test_a_shop_is_read_under_this_apps_name_and_a_refusal_is_a_failed_read(monkeypatch):
+    asked = {}
+
+    class Answer:
+        status_code = 200
+
+        def json(self):
+            return {"products": [{"id": 7, "title": "A Board", "handle": "a-board"}]}
+
+    def get(url, **kw):
+        asked.update(kw, url=url)
+        return Answer()
+
+    monkeypatch.setattr(sweep.sources.browser, "get", get)
+    monkeypatch.setattr(sweep.sources, "PAUSE", 0)
+    got = sweep.sources.jobs()[0][1]()
+    assert [(i.key, i.name) for i in got] == [("7", "A Board")]
+    assert asked["headers"] == {"User-Agent": sweep.sources.UA}
+    assert asked["url"].endswith("/products.json?limit=250")
+    Answer.status_code = 429
+    try:
+        sweep.sources.jobs()[0][1]()
+    except collect.CollectError:
+        return
+    raise AssertionError("a refusal was read as a shop")
+
+
 def test_the_list_is_parsed_to_open_and_coming_buys_with_web_links_only():
     shop = {"name": "Near Shop", "region": "United Kingdom", "storeLink": "javascript:alert(1)"}
     data = {

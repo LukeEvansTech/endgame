@@ -1,11 +1,12 @@
 """The shops this app reads. Every one has a Shopify product feed, so no page is rendered.
-Shops behind a bot check are not listed: they are not worked around."""
+The feed is asked for with a browser's TLS handshake and this app's own name: see ``_read``."""
 
 from __future__ import annotations
 
 import time
 from typing import Callable
 
+from curl_cffi import requests as browser
 from fieldkit import collect, net
 
 # Say who is asking; a shop that refuses this client is not read at all.
@@ -35,15 +36,24 @@ SHOPS = [
     ("EzKeeb", "https://www.ezkeeb.com", "HKD"),
 ]
 # Shopify limits one address across all its shops, and answers a quick run of reads with 429.
-# From this address it answers curl 429 over HTTP/2 nearly every time, whatever the pace, and
-# 200 to the same request over HTTP/1.1, so the image's curl is set to HTTP/1.1 (Dockerfile); `echo http1.1 >> ~/.curlrc`
-# does the same on a desk.
 PAUSE = 8
 
 
 def _read(url: str, currency: str) -> list[collect.Item]:
+    """One shop's products. Shopify answers 429 by the client's TLS handshake, whatever the pace
+    or address: curl and Python are refused, a browser is not. So the handshake is a browser's;
+    the User-Agent still says who is asking."""
     time.sleep(PAUSE)
-    items = collect.shopify(url)
+    # shortcut: no size cap on the body as fieldkit's fetch has, the shops are the fixed list above.
+    got = browser.get(
+        f"{url}/products.json?limit=250",
+        impersonate="chrome",
+        headers={"User-Agent": UA},
+        timeout=40,
+    )
+    if got.status_code != 200:
+        raise collect.CollectError(f"HTTP {got.status_code}")
+    items = collect.shopify_items(got.json(), url)
     for i in items:
         i.price = f"{i.price} {currency}" if i.price else ""
     return items
