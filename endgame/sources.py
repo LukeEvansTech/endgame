@@ -45,6 +45,8 @@ def _read(url: str, currency: str) -> list[collect.Item]:
     or address: curl and Python are refused, a browser is not. So the handshake is a browser's;
     the User-Agent still says who is asking."""
     time.sleep(PAUSE)
+    # With stream, the client's timeout is for a stalled read, not the whole one: keep a clock.
+    late = time.monotonic() + 60
     got = browser.get(
         f"{url}/products.json?limit=250",
         impersonate="chrome",
@@ -60,6 +62,8 @@ def _read(url: str, currency: str) -> list[collect.Item]:
             body += chunk
             if len(body) > collect.MAX_BODY:
                 raise collect.CollectError("feed over the size limit")
+            if time.monotonic() > late:
+                raise collect.CollectError("feed too slow")
     finally:
         got.close()
     items = collect.shopify_items(json.loads(body), url)

@@ -356,6 +356,15 @@ def test_a_shop_is_read_under_this_apps_name_and_a_refusal_is_a_failed_read(monk
         except collect.CollectError:
             continue
         raise AssertionError(change)
+    # So is one that is still trickling in after a minute.
+    monkeypatch.setattr(Answer, "body", b"{}")
+    ticks = iter([0.0, 61.0, 61.0])
+    monkeypatch.setattr(sweep.sources.time, "monotonic", lambda: next(ticks))
+    try:
+        sweep.sources.jobs()[0][1]()
+    except collect.CollectError:
+        return
+    raise AssertionError("a slow feed was read")
 
 
 def test_the_list_is_parsed_to_open_and_coming_buys_with_web_links_only():
