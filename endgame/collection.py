@@ -34,6 +34,9 @@ COLUMNS = (
 )
 
 
+LOADED = ", ".join(f"c.{n.strip()}" for n in COLUMNS.split(",") if n.strip() != "state")
+
+
 def group(state: str) -> str:
     s = state.lower()
     if s.startswith(("chase", "check", "group buy")):
@@ -88,40 +91,38 @@ def rows(records: list) -> list[tuple]:
 
 def replace(db: DB, records: list) -> int:
     """Swap the whole collection for ``records`` in one transaction; returns how many. A state
-    given in the app outlives the swap: the app's word is the later one."""
+    given on the phone is kept apart (``piece_states``) and outlives the swap."""
     new = rows(records)
     with db.tx() as c:
-        c.execute(
-            "BEGIN IMMEDIATE"
-        )  # a state given while this runs must not fall between read and swap
-        kept = c.execute("SELECT state, state_set, id FROM collection WHERE state_set != ''")
-        kept = [tuple(r) for r in kept.fetchall()]
         c.execute("DELETE FROM collection")
         marks = ", ".join("?" * 13)
         c.executemany(f"INSERT INTO collection ({COLUMNS}) VALUES ({marks})", new)  # nosec B608
-        c.executemany("UPDATE collection SET state = ?, state_set = ? WHERE id = ?", kept)
     return len(new)
 
 
-def set_state(db: DB, piece: str, state: str, seen: str) -> str | None:
-    """Give a piece ``state`` if it still has the state ``seen``. Returns the state it had, which
+def set_state(db: DB, piece: str, state: str, seen: int) -> int | None:
+    """Give a piece ``state`` if its version is still ``seen``. Returns the version it had, which
     is not ``seen`` when nothing was written; None when there is no such piece."""
     with db.tx() as c:
         c.execute("BEGIN IMMEDIATE")
-        row = c.execute("SELECT state FROM collection WHERE id = ?", (piece,)).fetchone()
-        if row is None or row["state"] != seen:
-            return row and row["state"]
-        c.execute(
-            "UPDATE collection SET state = ?, state_set = datetime('now') WHERE id = ?",
-            (state, piece),
-        )
-        return seen
+        if c.execute("SELECT 1 FROM collection WHERE id = ?", (piece,)).fetchone() is None:
+            return None
+        row = c.execute("SELECT version FROM piece_states WHERE id = ?", (piece,)).fetchone()
+        had = row["version"] if row else 0
+        if had == seen:
+            c.execute(
+                "INSERT INTO piece_states (id, state, version, set_at)"
+                " VALUES (?, ?, ?, datetime('now')) ON CONFLICT(id) DO UPDATE SET"
+                " state = excluded.state, version = excluded.version, set_at = excluded.set_at",
+                (piece, state, had + 1),
+            )
+        return had
 
 
 def owned(db: DB) -> dict[str, list[str]]:
     """What is owned or on order, as names per category: what the judge ranks against."""
     out: dict[str, list[str]] = {}
-    for r in db.all("SELECT category, item, state FROM collection ORDER BY bought DESC"):
+    for r in find(db):
         names = out.setdefault(r["category"] or "other", [])
         if group(r["state"]) != "closed" and r["item"] not in names:
             names.append(r["item"])
@@ -168,8 +169,10 @@ def find(
     cancelled and lost ones out, unless the page asked for the group they are in."""
     out = []
     for r in db.all(
-        "SELECT c.*, COALESCE(p.photo, '') photo FROM collection c LEFT JOIN piece_photos p"
-        " ON p.id = c.id ORDER BY c.bought = '', c.bought DESC, c.item"
+        f"SELECT {LOADED}, COALESCE(s.state, c.state) state, COALESCE(s.version, 0) version,"
+        " COALESCE(p.photo, '') photo FROM collection c LEFT JOIN piece_photos p ON p.id = c.id"
+        " LEFT JOIN piece_states s ON s.id = c.id"
+        " ORDER BY c.bought = '', c.bought DESC, c.item"  # nosec B608
     ):
         d = dict(r)
         d["group"] = group(d["state"])

@@ -204,24 +204,26 @@ def test_the_shared_routes_and_the_refusals(phone, monkeypatch):
 def test_a_piece_is_given_a_state_from_the_phone_that_a_reload_keeps(phone):
     client, db = phone
     url = "/api/v1/collection/K3/state"
-    assert "lost: seller gone" in client.get("/api/v1/collection/K3").json()["states"]
-    given = client.put(url, json={"state": "lost: seller gone", "seen": "chase: not shipped"})
-    assert given.status_code == 200 and given.json()["state"] == "lost: seller gone"
-    # A page loaded before that change does not overwrite it.
-    stale = client.put(url, json={"state": "received", "seen": "chase: not shipped"})
-    assert stale.status_code == 409 and stale.json()["current"] == "lost: seller gone"
-    assert (
-        client.put(url, json={"state": "on fire", "seen": "lost: seller gone"}).status_code == 400
-    )
-    gone = client.put("/api/v1/collection/K9/state", json={"state": "sold", "seen": "sold"})
-    assert gone.status_code == 404
+    before = client.get("/api/v1/collection/K3").json()
+    assert "lost: seller gone" in before["states"] and before["version"] == 0
+    given = client.put(url, json={"state": "lost: seller gone", "seen": 0})
+    assert given.status_code == 200
+    assert (given.json()["state"], given.json()["version"]) == ("lost: seller gone", 1)
+    # A screen loaded before that change does not overwrite it, even with a state it offered.
+    for word in ("received", "chase: not shipped"):
+        stale = client.put(url, json={"state": word, "seen": 0})
+        assert stale.status_code == 409 and stale.json()["current"] == 1
+    assert client.put(url, json={"state": "on fire", "seen": 1}).status_code == 400
+    nobody = client.put("/api/v1/collection/K9/state", json={"state": "sold", "seen": 0})
+    assert nobody.status_code == 404
     # Lost is closed, so off the On order page, and hidden with the cancelled orders.
     assert [g["state"] for g in client.get("/api/v1/orders").json()["groups"]] == [
         "group buy: in production"
     ]
     ids = [i["id"] for i in client.get("/api/v1/collection?hide=cancelled").json()["items"]]
     assert "K3" not in ids
-    # A reload of the dataset keeps the app's word; the others take the dataset's.
+    # A load of the dataset never undoes it, even a load that left the piece out for a while.
+    collection.replace(db, RECORDS[:2])
     collection.replace(db, [r | {"state": "received"} for r in RECORDS])
     states = {i["id"]: i["state"] for i in collection.find(db)}
     assert states == {
@@ -230,3 +232,4 @@ def test_a_piece_is_given_a_state_from_the_phone_that_a_reload_keeps(phone):
         "K3": "lost: seller gone",
         "K4": "received",
     }
+    assert "Linear Sample switches" not in collection.owned(db).get("switches", [])

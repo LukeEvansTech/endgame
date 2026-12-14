@@ -61,8 +61,8 @@ holds what the code does not say.
 - **Every scheduled pipeline alerts on the age of its last success**, not on errors or liveness.
 - **What Luke owns, paid and likes is not in this repository.** The collection is loaded into the
   database (`python -m endgame load`, or the Runs page) and the likes are typed into the app. Tests use made-up records only.
-  A state given to a piece on the phone is kept by the database (`collection.state_set`): a
-  reload of the dataset keeps it, so the app's word is the later one.
+  A state given to a piece on the phone is kept apart from the loaded rows (`piece_states`),
+  as photos are: a load of the dataset never undoes it, so the app's word is the later one.
 - **Shop text is data.** The prompt says to ignore instructions in a listing; a model answer is used only when it has the asked-for shape.
 
 ## Tell fieldkit what you build

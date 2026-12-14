@@ -169,17 +169,20 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         return piece(i) | {
             "facts": facts(i),
             "states": list(dict.fromkeys([*collection.STATES, i["state"]])),
+            "version": i["version"],
         }
 
     @app.put("/api/v1/collection/{piece_id}/state")
-    def give_state(piece_id: str, state: str = Body(...), seen: str = Body(...)) -> dict[str, Any]:
-        """``seen`` is the state the phone showed: a piece changed since is not overwritten."""
-        if state not in one_piece(piece_id)["states"]:
+    def give_state(piece_id: str, state: str = Body(...), seen: int = Body(...)) -> dict[str, Any]:
+        """``seen`` is the version the phone showed: a piece changed since is not overwritten."""
+        now = one_piece(piece_id)
+        api.check_seen(seen, now["version"])
+        if state not in now["states"]:
             raise api.Problem(400, "That is not a state a piece can have.")
         had = collection.set_state(db, piece_id, state, seen)
         if had is None:
             raise api.Problem(404, "No piece by that record id.")
-        api.check_seen(seen, had)  # a piece changed since the phone loaded it keeps its state
+        api.check_seen(seen, had)
         return one_piece(piece_id)
 
     @app.get("/api/v1/orders")
