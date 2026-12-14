@@ -576,16 +576,19 @@ def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
     form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', page)) | {"undo": "1"}
     undone = client.post("/mail/want", data=form, headers={"origin": BASE})
     assert "GMK Fresh is unrated again." in undone.text and word() is None
-    # An Undo from an older press changes nothing once the buy has moved on.
+    # An Undo from an older press changes nothing once the buy has moved on, even when the
+    # buy is back at the word that press set: its version is no longer the one it left.
     client.get(no, headers=press)
-    assert word() == "bad"
-    # nor does an Undo page left open from before the store, whose was is a number
+    client.get(want, headers=press)
+    stale = client.post("/mail/want", data=form, headers={"origin": BASE})
+    assert "nothing was changed" in stale.text and word() == "good"
+    # Nor does an Undo page left open from before the store, whose was is a number.
     form["was"] = "0"
     form["sig"] = pages.mail_link(
         db, s.common, "/mail/want", **{k: v for k, v in form.items() if k not in ("sig", "undo")}
     ).split("sig=")[1]
     stale = client.post("/mail/want", data=form, headers={"origin": BASE})
-    assert "nothing was changed" in stale.text and word() == "bad"
+    assert "nothing was changed" in stale.text and word() == "good"
 
 
 def test_words_stored_before_the_shared_store_are_kept_and_an_old_mail_link_still_works(env):
