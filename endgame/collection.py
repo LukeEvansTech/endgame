@@ -100,21 +100,31 @@ def replace(db: DB, records: list) -> int:
     return len(new)
 
 
-def set_state(db: DB, piece: str, state: str, seen: int) -> int | None:
+def version(changes: int, state: str) -> str:
+    """What a screen saw of a piece's state: how often the phone changed it, and the state, so
+    a load of the dataset that changed it counts as a change too."""
+    return f"{changes}:{state}"
+
+
+def set_state(db: DB, piece: str, state: str, seen: str) -> str | None:
     """Give a piece ``state`` if its version is still ``seen``. Returns the version it had, which
     is not ``seen`` when nothing was written; None when there is no such piece."""
     with db.tx() as c:
         c.execute("BEGIN IMMEDIATE")
-        if c.execute("SELECT 1 FROM collection WHERE id = ?", (piece,)).fetchone() is None:
+        row = c.execute(
+            "SELECT COALESCE(s.state, c.state) state, COALESCE(s.version, 0) changes"
+            " FROM collection c LEFT JOIN piece_states s ON s.id = c.id WHERE c.id = ?",
+            (piece,),
+        ).fetchone()
+        if row is None:
             return None
-        row = c.execute("SELECT version FROM piece_states WHERE id = ?", (piece,)).fetchone()
-        had = row["version"] if row else 0
+        had = version(row["changes"], row["state"])
         if had == seen:
             c.execute(
                 "INSERT INTO piece_states (id, state, version, set_at)"
                 " VALUES (?, ?, ?, datetime('now')) ON CONFLICT(id) DO UPDATE SET"
                 " state = excluded.state, version = excluded.version, set_at = excluded.set_at",
-                (piece, state, had + 1),
+                (piece, state, row["changes"] + 1),
             )
         return had
 
@@ -169,13 +179,15 @@ def find(
     cancelled and lost ones out, unless the page asked for the group they are in."""
     out = []
     for r in db.all(
-        f"SELECT {LOADED}, COALESCE(s.state, c.state) state, COALESCE(s.version, 0) version,"
+        f"SELECT {LOADED}, c.state loaded, COALESCE(s.state, c.state) state,"
+        " COALESCE(s.version, 0) changes,"
         " COALESCE(p.photo, '') photo FROM collection c LEFT JOIN piece_photos p ON p.id = c.id"
         " LEFT JOIN piece_states s ON s.id = c.id"
         " ORDER BY c.bought = '', c.bought DESC, c.item"  # nosec B608
     ):
         d = dict(r)
         d["group"] = group(d["state"])
+        d["version"] = version(d.pop("changes"), d["state"])
         if show and d["group"] != show:
             continue
         if hide == "cancelled" and show != "closed" and d["state"].lower().startswith(GONE):

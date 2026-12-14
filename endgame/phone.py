@@ -165,15 +165,15 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         if not found:
             raise api.Problem(404, "No piece by that record id.")
         i = found[0]
-        # the piece's own state is offered too, so a dataset word not on the list still shows chosen
+        # the dataset's word and the piece's own are offered too, so neither is lost to a change
         return piece(i) | {
             "facts": facts(i),
-            "states": list(dict.fromkeys([*collection.STATES, i["state"]])),
+            "states": list(dict.fromkeys([*collection.STATES, i["loaded"], i["state"]])),
             "version": i["version"],
         }
 
     @app.put("/api/v1/collection/{piece_id}/state")
-    def give_state(piece_id: str, state: str = Body(...), seen: int = Body(...)) -> dict[str, Any]:
+    def give_state(piece_id: str, state: str = Body(...), seen: str = Body(...)) -> dict[str, Any]:
         """``seen`` is the version the phone showed: a piece changed since is not overwritten."""
         now = one_piece(piece_id)
         api.check_seen(seen, now["version"])
