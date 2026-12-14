@@ -199,3 +199,53 @@ def test_the_shared_routes_and_the_refusals(phone, monkeypatch):
     assert off.get("/api/v1/status").json()["next_run_at"] is None
     assert "watch for new listings is off" in off.get("/api/v1/new").json()["note"]
     assert runs.busy(db) is False
+
+
+def test_a_piece_is_given_a_state_from_the_phone_that_a_reload_keeps(phone):
+    client, db = phone
+    url = "/api/v1/collection/K3/state"
+    before = client.get("/api/v1/collection/K3").json()
+    assert "lost: seller gone" in before["states"] and before["version"] == "0:chase: not shipped"
+    given = client.put(url, json={"state": "lost: seller gone", "seen": before["version"]})
+    assert given.status_code == 200
+    assert (given.json()["state"], given.json()["version"]) == (
+        "lost: seller gone",
+        "1:lost: seller gone",
+    )
+    # A screen loaded before that change does not overwrite it, even with a state it offered.
+    for word in ("received", "chase: not shipped"):
+        stale = client.put(url, json={"state": word, "seen": before["version"]})
+        assert stale.status_code == 409 and stale.json()["current"] == "1:lost: seller gone"
+    assert (
+        client.put(url, json={"state": "on fire", "seen": "1:lost: seller gone"}).status_code == 400
+    )
+    nobody = client.put("/api/v1/collection/K9/state", json={"state": "sold", "seen": "0:sold"})
+    assert nobody.status_code == 404
+    # Lost is closed, so off the On order page, and hidden with the cancelled orders.
+    assert [g["state"] for g in client.get("/api/v1/orders").json()["groups"]] == [
+        "group buy: in production"
+    ]
+    ids = [i["id"] for i in client.get("/api/v1/collection?hide=cancelled").json()["items"]]
+    assert "K3" not in ids
+    # A load of the dataset never undoes it, even a load that left the piece out for a while.
+    collection.replace(db, RECORDS[:2])
+    collection.replace(db, [r | {"state": "received"} for r in RECORDS])
+    states = {i["id"]: i["state"] for i in collection.find(db)}
+    assert states == {
+        "K1": "received",
+        "K2": "received",
+        "K3": "lost: seller gone",
+        "K4": "received",
+    }
+    assert "Linear Sample switches" not in collection.owned(db).get("switches", [])
+    # A load that changed a piece's state is a change: the screen from before it is refused.
+    k2 = client.get("/api/v1/collection/K2").json()
+    collection.replace(db, RECORDS)
+    late = client.put("/api/v1/collection/K2/state", json={"state": "sold", "seen": k2["version"]})
+    assert late.status_code == 409
+    # The dataset's own word stays on offer after the phone changed it.
+    k2 = client.get("/api/v1/collection/K2").json()
+    sold = client.put("/api/v1/collection/K2/state", json={"state": "sold", "seen": k2["version"]})
+    back = {"state": "group buy: in production", "seen": sold.json()["version"]}
+    assert client.put("/api/v1/collection/K2/state", json=back).status_code == 200
+    assert client.put(url, json={"state": "sold", "seen": True}).status_code == 422

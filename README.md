@@ -8,7 +8,8 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
   they close, each with the page's Good and Bad to press in the mail.
 - **Collection** and **On order**: what I own, what I paid, who from, and the orders and group
   buys still to arrive. The records are built outside the app and loaded as one file; they live
-  in the app's database, never in this repository.
+  in the app's database, never in this repository. A piece's state (received, lost and so on) is
+  set on the phone, and a later load keeps it.
 - **New**: products the shops added since the last sweep, ranked against the collection and my
   notes by a model. A daily email carries them with photos and a coverage line per shop; a day
   with nothing new is silent, and a Monday with nothing says the watch still runs.

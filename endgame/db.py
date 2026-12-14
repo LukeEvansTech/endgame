@@ -62,6 +62,14 @@ CREATE TABLE IF NOT EXISTS buys (
     UNIQUE (source, key)
 );
 -- A piece's photo, kept apart from the collection so reloading the records keeps it.
+-- A state given to a piece on the phone. Kept apart from the loaded rows, as photos are, so a
+-- load of the dataset never undoes it; version counts the changes, for a stale screen's 409.
+CREATE TABLE IF NOT EXISTS piece_states (
+    id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    set_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS piece_photos (
     id TEXT PRIMARY KEY,
     url TEXT NOT NULL DEFAULT '',

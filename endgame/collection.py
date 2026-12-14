@@ -11,12 +11,30 @@ from fieldkit.db import DB
 GROUPS = {
     "open": "On order",
     "have": "On the shelf",
-    "closed": "Cancelled, refunded or sold",
+    "closed": "Cancelled, refunded, sold or lost",
 }
+# What a piece can be given from the phone: the dataset's states, and one for a seller that is gone.
+LOST = "lost: seller gone"
+STATES = (
+    "received",
+    "assumed received",
+    "group buy, not yet shipped",
+    "chase: balance/ETA",
+    "chase: not shipped",
+    "check: shipped, no delivery record",
+    "cancelled",
+    "refunded",
+    "sold",
+    LOST,
+)
+GONE = ("cancel", "lost")  # the states the phone's hide setting leaves out
 COLUMNS = (
     "id, item, variant, category, maker, vendor, order_ref, bought, gbp_paid,"
     " gbp_is_estimate, seller_status, projected_ship, state"
 )
+
+
+LOADED = ", ".join(f"c.{n.strip()}" for n in COLUMNS.split(",") if n.strip() != "state")
 
 
 def group(state: str) -> str:
@@ -72,7 +90,8 @@ def rows(records: list) -> list[tuple]:
 
 
 def replace(db: DB, records: list) -> int:
-    """Swap the whole collection for ``records`` in one transaction; returns how many."""
+    """Swap the whole collection for ``records`` in one transaction; returns how many. A state
+    given on the phone is kept apart (``piece_states``) and outlives the swap."""
     new = rows(records)
     with db.tx() as c:
         c.execute("DELETE FROM collection")
@@ -81,10 +100,39 @@ def replace(db: DB, records: list) -> int:
     return len(new)
 
 
+def version(changes: int, state: str) -> str:
+    """What a screen saw of a piece's state: how often the phone changed it, and the state, so
+    a load of the dataset that changed it counts as a change too."""
+    return f"{changes}:{state}"
+
+
+def set_state(db: DB, piece: str, state: str, seen: str) -> str | None:
+    """Give a piece ``state`` if its version is still ``seen``. Returns the version it had, which
+    is not ``seen`` when nothing was written; None when there is no such piece."""
+    with db.tx() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute(
+            "SELECT COALESCE(s.state, c.state) state, COALESCE(s.version, 0) changes"
+            " FROM collection c LEFT JOIN piece_states s ON s.id = c.id WHERE c.id = ?",
+            (piece,),
+        ).fetchone()
+        if row is None:
+            return None
+        had = version(row["changes"], row["state"])
+        if had == seen:
+            c.execute(
+                "INSERT INTO piece_states (id, state, version, set_at)"
+                " VALUES (?, ?, ?, datetime('now')) ON CONFLICT(id) DO UPDATE SET"
+                " state = excluded.state, version = excluded.version, set_at = excluded.set_at",
+                (piece, state, row["changes"] + 1),
+            )
+        return had
+
+
 def owned(db: DB) -> dict[str, list[str]]:
     """What is owned or on order, as names per category: what the judge ranks against."""
     out: dict[str, list[str]] = {}
-    for r in db.all("SELECT category, item, state FROM collection ORDER BY bought DESC"):
+    for r in find(db):
         names = out.setdefault(r["category"] or "other", [])
         if group(r["state"]) != "closed" and r["item"] not in names:
             names.append(r["item"])
@@ -128,17 +176,21 @@ def find(
     db: DB, show: str = "", category: str = "", vendor: str = "", q: str = "", hide: str = ""
 ) -> list[dict]:
     """Records for a page, newest purchase first, undated last. `hide="cancelled"` leaves the
-    cancelled ones out, unless the page asked for the group they are in."""
+    cancelled and lost ones out, unless the page asked for the group they are in."""
     out = []
     for r in db.all(
-        "SELECT c.*, COALESCE(p.photo, '') photo FROM collection c LEFT JOIN piece_photos p"
-        " ON p.id = c.id ORDER BY c.bought = '', c.bought DESC, c.item"
+        f"SELECT {LOADED}, c.state loaded, COALESCE(s.state, c.state) state,"
+        " COALESCE(s.version, 0) changes,"
+        " COALESCE(p.photo, '') photo FROM collection c LEFT JOIN piece_photos p ON p.id = c.id"
+        " LEFT JOIN piece_states s ON s.id = c.id"
+        " ORDER BY c.bought = '', c.bought DESC, c.item"  # nosec B608
     ):
         d = dict(r)
         d["group"] = group(d["state"])
+        d["version"] = version(d.pop("changes"), d["state"])
         if show and d["group"] != show:
             continue
-        if hide == "cancelled" and show != "closed" and d["state"].lower().startswith("cancel"):
+        if hide == "cancelled" and show != "closed" and d["state"].lower().startswith(GONE):
             continue
         if category and d["category"] != category:
             continue

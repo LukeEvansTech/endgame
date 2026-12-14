@@ -1,7 +1,7 @@
 {% extends "fieldkit_runs.html" %}{% import "fieldkit_page.html" as fkp %}
 {% block before %}<p class="small">{{ fkp.count(stored.collection, "record", sep=true) }} in the collection, {{ fkp.count(stored.listings, "shop listing", sep=true) }} on record.</p>{% endblock %}
 {% block after %}
-{{ fkp.page_head("Load data", sub="The collection and the photo links are built outside the app. Loading a collection replaces what is here; photos are kept.") }}
+{{ fkp.page_head("Load data", sub="The collection and the photo links are built outside the app. Loading a collection replaces what is here; photos are kept, and so is a state set on the phone.") }}
 <form class="row" method="post" action="/import" enctype="multipart/form-data">
   {{ fkp.file("file", "File", "application/json,.json", true) }}
   {{ fkp.select("kind", "It is", [("collection", "collection.json"), ("photos", "photos.json (record id to photo link)")]) }}
