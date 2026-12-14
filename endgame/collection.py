@@ -11,7 +11,7 @@ from fieldkit.db import DB
 GROUPS = {
     "open": "On order",
     "have": "On the shelf",
-    "closed": "Cancelled, refunded or sold",
+    "closed": "Cancelled, refunded, sold or lost",
 }
 # What a piece can be given from the phone: the dataset's states, and one for a seller that is gone.
 LOST = "lost: seller gone"
@@ -91,6 +91,9 @@ def replace(db: DB, records: list) -> int:
     given in the app outlives the swap: the app's word is the later one."""
     new = rows(records)
     with db.tx() as c:
+        c.execute(
+            "BEGIN IMMEDIATE"
+        )  # a state given while this runs must not fall between read and swap
         kept = c.execute("SELECT state, state_set, id FROM collection WHERE state_set != ''")
         kept = [tuple(r) for r in kept.fetchall()]
         c.execute("DELETE FROM collection")
@@ -100,13 +103,19 @@ def replace(db: DB, records: list) -> int:
     return len(new)
 
 
-def set_state(db: DB, piece: str, state: str, seen: str) -> int:
-    """Give a piece ``state`` if it still has the state ``seen``; returns how many rows changed."""
+def set_state(db: DB, piece: str, state: str, seen: str) -> str | None:
+    """Give a piece ``state`` if it still has the state ``seen``. Returns the state it has now,
+    which is ``seen``'s replacement when it had changed; None when there is no such piece."""
     with db.tx() as c:
-        return c.execute(
-            "UPDATE collection SET state = ?, state_set = datetime('now') WHERE id = ? AND state = ?",
-            (state, piece, seen),
-        ).rowcount
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT state FROM collection WHERE id = ?", (piece,)).fetchone()
+        if row is None or row["state"] != seen:
+            return row and row["state"]
+        c.execute(
+            "UPDATE collection SET state = ?, state_set = datetime('now') WHERE id = ?",
+            (state, piece),
+        )
+        return state
 
 
 def owned(db: DB) -> dict[str, list[str]]:
