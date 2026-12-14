@@ -551,7 +551,10 @@ def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
     links = re.findall(r'href="https://endgame\.example\.test(/mail/want\?[^"]+)"', state["html"])
     want, no = [html.unescape(x) for x in links]
     client = TestClient(create_app(s, db), base_url=BASE)
-    word = lambda: db.one("SELECT want FROM buys WHERE key = 'new'")["want"]  # noqa: E731
+
+    def word():
+        return db.one("SELECT want FROM buys WHERE key = 'new'")["want"]
+
     press = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-user": "?1"}
     press["sec-fetch-site"] = "cross-site"
     # A scanner or a prefetch that opens the link records nothing; it gets a button.
