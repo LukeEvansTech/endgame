@@ -517,7 +517,9 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     assert client.post(f"/buy/{late}/want", data={"rating": "five"}).status_code == 404
     assert client.post(f"/buy/{late}/want", data={}).status_code == 200  # pressed again: cleared
     assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] is None
-    client.post(f"/buy/{late}/want", data={"rating": "good"})
+    client.post(f"/buy/{late}/want", data={"value": "1"})  # a page opened before the change
+    assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] == "good"
+    assert client.post(f"/buy/{late}/want", data={"value": "5"}).status_code == 404
     assert client.post("/buy/999/want", data={"rating": "good"}).status_code == 404
     assert client.get("/?show=nope").status_code == 404
     # A closed buy leaves the pages; a failed read changes nothing.
@@ -585,8 +587,10 @@ def test_words_stored_before_the_shared_store_are_kept_and_an_old_mail_link_stil
     sweep.run(db, s)
     # The table as the release before left it: no verdict columns, his words in want.
     with db.tx() as c:
-        for column in ("vote", "voted", "vote_rev"):
+        # vote_rev stays, at 0: a start cut short after adding the columns is finished too
+        for column in ("vote", "voted"):
             c.execute(f"ALTER TABLE buys DROP COLUMN {column}")
+        c.execute("UPDATE buys SET vote_rev = 0")
         c.execute("UPDATE buys SET want = 1 WHERE key IN ('a', 'b')")
         c.execute("UPDATE buys SET want = -1 WHERE key = 'c'")
     assert db.one("SELECT COUNT(*) n FROM buys WHERE want != 0")["n"] == 3

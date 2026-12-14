@@ -93,11 +93,13 @@ def migrate(c: sqlite3.Connection) -> None:
     # (from the clock, so no old write fits a later row) and when it last changed.
     add_column(c, "buys", "vote", "TEXT")
     add_column(c, "buys", "voted", "TEXT")
-    if add_column(c, "buys", "vote_rev", "INTEGER NOT NULL DEFAULT 0"):
-        c.execute(
-            "UPDATE buys SET vote_rev = CAST(strftime('%s', 'now') AS INTEGER),"
-            " vote = CASE want WHEN 1 THEN 'good' WHEN -1 THEN 'bad' END"
-        )
+    add_column(c, "buys", "vote_rev", "INTEGER NOT NULL DEFAULT 0")
+    # A row still at version 0 has not been carried over: his old word is copied once. Asked of
+    # the rows, not of the column having just been added, so a start cut short is finished.
+    c.execute(
+        "UPDATE buys SET vote_rev = CAST(strftime('%s', 'now') AS INTEGER),"
+        " vote = CASE want WHEN 1 THEN 'good' WHEN -1 THEN 'bad' END WHERE vote_rev = 0"
+    )
 
 
 def open_db(path: Path) -> DB:

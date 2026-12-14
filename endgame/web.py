@@ -104,7 +104,11 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         )
 
     @app.post("/buy/{buy_id}/want")
-    def buy_want(buy_id: int, rating: str = Form(""), back: str = Form("")):
+    def buy_want(
+        buy_id: int, rating: str = Form(""), value: str = Form(""), back: str = Form("")
+    ):
+        if value:  # a page opened before the shared store posts value=1, 0 or -1
+            rating = {"1": "good", "-1": "bad", "0": ""}.get(value, "?")
         if rating not in ("", "good", "bad") or not groupbuys.rate(db, buy_id, rating):
             raise pages.not_found("Group buy not found", "Open Group buys", "/")
         show = back if back in ("mine", "coming") else ""
