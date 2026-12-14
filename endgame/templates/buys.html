@@ -3,7 +3,7 @@
 {% block main %}
 {{ fkp.filter_links("/", {"show": show}, "show", [("mine", "For you"), ("coming", "Coming up")], show, blank="Open now", label="Show") }}
 {% if not buys %}
-<div class="panel">{{ fkp.empty("No group buys here", "No open group buy is marked for you yet. Mark one as wanted, or wait for the model to pick one." if show == "mine" else ("No group buy is announced that has not opened yet." if show == "coming" else "No group buy is open, or the list has not been read yet. It is read with each sweep.")) }}</div>
+<div class="panel">{{ fkp.empty("No group buys here", "No open group buy is for you yet. Rate one Good, or wait for the model to pick one." if show == "mine" else ("No group buy is announced that has not opened yet." if show == "coming" else "No group buy is open, or the list has not been read yet. It is read with each sweep.")) }}</div>
 {% else %}
 {{ fkp.page_head("Group buys", buys | length, "group buy", sub="Soonest deadline first") }}
 <ul class="grid grid-big">
@@ -20,8 +20,8 @@
     <form class="rating" method="post" action="/buy/{{ b.id }}/want">
       <input type="hidden" name="back" value="{{ show }}">
       <div class="acts wrap">
-        {{ fkp.button("Want it", "ok", name="value", value=0 if b.want == 1 else 1, pressed=b.want == 1) }}
-        {{ fkp.button("Not for me", "bad", name="value", value=0 if b.want == -1 else -1, pressed=b.want == -1) }}
+        {{ fkp.button(fk.verdict.good, "ok", name="value", value=0 if b.want == 1 else 1, pressed=b.want == 1) }}
+        {{ fkp.button(fk.verdict.bad, "bad", name="value", value=0 if b.want == -1 else -1, pressed=b.want == -1) }}
       </div>
     </form>
   </li>

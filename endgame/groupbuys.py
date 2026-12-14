@@ -13,7 +13,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from fieldkit import collect, runs
+from fieldkit import collect, design, runs
 from fieldkit.db import DB
 
 SOURCE = "KeycapLendar"
@@ -27,8 +27,8 @@ SOON = 7  # days left at which a buy he would want is called out in the mail
 LAST = 1  # and again
 FRESH = 30  # days an opened buy with no end date is still shown
 MAIL_PATH = "/mail/want"  # a word on a buy, pressed in the mail
-# The home page's two buttons: label, the value it sets, tone.
-WORDS = (("Want it", 1, "ok"), ("Not for me", -1, "bad"))
+# The home page's two buttons, in the family's words: label, the value it sets, tone.
+WORDS = ((design.VERDICT["good"][0], 1, "ok"), (design.VERDICT["bad"][0], -1, "bad"))
 
 
 def _plain(v: dict) -> Any:
