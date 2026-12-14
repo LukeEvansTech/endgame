@@ -2,9 +2,11 @@
 the mail stubbed. Every record here is made up."""
 
 import datetime as dt
+import html
 import io
 import json
 import os
+import re
 import secrets
 import time
 
@@ -538,6 +540,35 @@ def test_the_first_read_is_a_baseline_and_a_new_buy_is_mailed_once(env):
     assert subject(state) == ["Endgame: 1 new group buy"]
     assert "GMK Fresh" in state["html"] and "GMK Old" not in state["html"]
     assert "a GMK set" in state["html"] and "https://near.example/new" in state["html"]
+
+
+def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
+    s, db, state = env
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sweep.run(db, s)
+    state["buys"] += [buy("new", "GMK Fresh", 25)]
+    sweep.run(db, s)
+    links = re.findall(r'href="https://endgame\.example\.test(/mail/want\?[^"]+)"', state["html"])
+    want, no = [html.unescape(x) for x in links]
+    client = TestClient(create_app(s, db), base_url=BASE)
+    word = lambda: db.one("SELECT want FROM buys WHERE key = 'new'")["want"]  # noqa: E731
+    press = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-user": "?1"}
+    press["sec-fetch-site"] = "cross-site"
+    # A scanner or a prefetch that opens the link records nothing; it gets a button.
+    assert "Record it" in client.get(want).text and word() == 0
+    assert client.get(want.replace("want=1", "want=-1")).status_code == 400  # not as signed
+    page = client.get(want, headers=press).text
+    assert "GMK Fresh is marked as wanted." in page and word() == 1
+    client.get(want, headers=press)  # pressed twice: still the one word
+    assert word() == 1 and "GMK Fresh" in client.get("/?show=mine").text
+    form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', page)) | {"undo": "1"}
+    undone = client.post("/mail/want", data=form, headers={"origin": BASE})
+    assert "GMK Fresh is unmarked again." in undone.text and word() == 0
+    # An Undo from an older press changes nothing once the buy has moved on.
+    client.get(no, headers=press)
+    assert word() == -1
+    stale = client.post("/mail/want", data=form, headers={"origin": BASE})
+    assert "nothing was changed" in stale.text and word() == -1
 
 
 def test_a_wanted_buy_is_called_out_a_week_before_and_on_its_last_day(env):
