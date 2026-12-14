@@ -512,8 +512,8 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     mine = client.get("/?show=mine").text
     assert "GMK Late" in mine
     # The wanted buy's toggle stands pressed and would clear it; the other would set its own.
-    assert 'name="value" value="0" aria-pressed="true">Want it<' in mine
-    assert 'name="value" value="-1" aria-pressed="false">Not for me<' in mine
+    assert 'name="value" value="0" aria-pressed="true">Good<' in mine
+    assert 'name="value" value="-1" aria-pressed="false">Bad<' in mine
     assert client.post(f"/buy/{late}/want", data={"value": "5"}).status_code == 404
     assert client.post("/buy/999/want", data={"value": "1"}).status_code == 404
     assert client.get("/?show=nope").status_code == 404
@@ -521,7 +521,7 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     state["buys"] = None
     sweep.run(db, s)
     assert db.one("SELECT COUNT(*) n FROM buys")["n"] == 5
-    assert "Want it" in client.get("/").text
+    assert ">Good<" in client.get("/").text
 
 
 def test_the_first_read_is_a_baseline_and_a_new_buy_is_mailed_once(env):
@@ -561,14 +561,14 @@ def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
     assert "Record it" in client.get(want).text and word() == 0
     assert client.get(want.replace("want=1", "want=-1")).status_code == 400  # not as signed
     page = client.get(want, headers=press).text
-    assert "GMK Fresh is marked as wanted." in page and word() == 1
+    assert "GMK Fresh is rated good." in page and word() == 1
     assert 'href="/#buy-' in page  # Open goes to the list the buy is on
     assert 'href="/?show=coming#buy-' in client.get(later, headers=press).text
     client.get(want, headers=press)  # pressed twice: still the one word
     assert word() == 1 and "GMK Fresh" in client.get("/?show=mine").text
     form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', page)) | {"undo": "1"}
     undone = client.post("/mail/want", data=form, headers={"origin": BASE})
-    assert "GMK Fresh is unmarked again." in undone.text and word() == 0
+    assert "GMK Fresh is unrated again." in undone.text and word() == 0
     # An Undo from an older press changes nothing once the buy has moved on.
     client.get(no, headers=press)
     assert word() == -1

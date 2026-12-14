@@ -111,7 +111,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         return RedirectResponse(f"/?show={show}#buy-{buy_id}" if show else f"/#buy-{buy_id}", 303)
 
     def mail_want(fields: dict[str, str], undo: bool = False):
-        """A Want it or Not for me pressed in the mail, set through the page's own write. Undo
+        """A Good or Bad pressed in the mail, set through the page's own write. Undo
         puts back what the press replaced, and only while the buy is as that press left it."""
         try:
             buy_id, value = int(fields.get("buy", "")), int(fields.get("want", ""))
@@ -126,16 +126,16 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         # the Open button goes to the list that shows the buy: one not open yet is on Coming up
         coming = not groupbuys.shape(row, today(), s.regions)["open"]
         name, back = row["name"], f"/{'?show=coming' if coming else ''}#buy-{buy_id}"
-        said = {1: "wanted", -1: "not for you"}
+        said = {1: "good", -1: "bad"}
         if not undo:
             groupbuys.want(db, buy_id, value)
             title = next(label for label, v, _ in groupbuys.WORDS if v == value)
-            return title, f"{name} is marked as {said[value]}.", back, {"was": row["want"]}
+            return title, f"{name} is rated {said[value]}.", back, {"was": row["want"]}
         if not groupbuys.want(db, buy_id, was, held=value):
             return "Left as it is", f"{name} has changed since, so nothing was changed.", back
         if was == 0:
-            return "Mark removed", f"{name} is unmarked again.", back
-        return "Mark put back", f"{name} is marked as {said[was]} again.", back
+            return "Rating removed", f"{name} is unrated again.", back
+        return "Rating put back", f"{name} is rated {said[was]} again.", back
 
     pages.mail_action(
         app,
