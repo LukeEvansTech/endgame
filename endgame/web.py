@@ -110,6 +110,42 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         show = back if back in ("mine", "coming") else ""
         return RedirectResponse(f"/?show={show}#buy-{buy_id}" if show else f"/#buy-{buy_id}", 303)
 
+    def mail_want(fields: dict[str, str], undo: bool = False):
+        """A Want it or Not for me pressed in the mail, set through the page's own write. Undo
+        puts back what the press replaced, and only while the buy is as that press left it."""
+        try:
+            buy_id, value = int(fields.get("buy", "")), int(fields.get("want", ""))
+            was = int(fields.get("was", "0"))
+        except ValueError as e:
+            raise HTTPException(400) from e
+        if value not in (-1, 1) or was not in (-1, 0, 1):
+            raise HTTPException(400)
+        row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
+        if row is None:
+            raise pages.not_found("Group buy not found", "Open Group buys", "/")
+        # the Open button goes to the list that shows the buy: one not open yet is on Coming up
+        coming = not groupbuys.shape(row, today(), s.regions)["open"]
+        name, back = row["name"], f"/{'?show=coming' if coming else ''}#buy-{buy_id}"
+        said = {1: "wanted", -1: "not for you"}
+        if not undo:
+            groupbuys.want(db, buy_id, value)
+            title = next(label for label, v, _ in groupbuys.WORDS if v == value)
+            return title, f"{name} is marked as {said[value]}.", back, {"was": row["want"]}
+        if not groupbuys.want(db, buy_id, was, held=value):
+            return "Left as it is", f"{name} has changed since, so nothing was changed.", back
+        if was == 0:
+            return "Mark removed", f"{name} is unmarked again.", back
+        return "Mark put back", f"{name} is marked as {said[was]} again.", back
+
+    pages.mail_action(
+        app,
+        tpl,
+        db=db,
+        path=groupbuys.MAIL_PATH,
+        act=mail_want,
+        undo=lambda fields: mail_want(fields, undo=True),
+    )
+
     @app.get("/collection", response_class=HTMLResponse)
     def shelf(request: Request, show: str = "", category: str = "", vendor: str = "", q: str = ""):
         everything = collection.find(db)

@@ -26,6 +26,9 @@ DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 SOON = 7  # days left at which a buy he would want is called out in the mail
 LAST = 1  # and again
 FRESH = 30  # days an opened buy with no end date is still shown
+MAIL_PATH = "/mail/want"  # a word on a buy, pressed in the mail
+# The home page's two buttons: label, the value it sets, tone.
+WORDS = (("Want it", 1, "ok"), ("Not for me", -1, "bad"))
 
 
 def _plain(v: dict) -> Any:
@@ -251,10 +254,14 @@ def sent(db: DB, new: list[dict], closing: list[dict]) -> None:
         )
 
 
-def want(db: DB, buy_id: int, value: int) -> bool:
-    """His own word on a buy: 1 wanted, -1 not for him, 0 unsaid. False when there is none."""
+def want(db: DB, buy_id: int, value: int, held: int | None = None) -> bool:
+    """His own word on a buy: 1 wanted, -1 not for him, 0 unsaid. False when there is none.
+    With ``held`` (an Undo), only a buy that still holds that word is changed, in one step."""
+    sql, args = "UPDATE buys SET want = ? WHERE id = ?", [value, buy_id]
+    if held is not None:
+        sql, args = sql + " AND want = ?", args + [held]
     with db.tx() as c:
-        return c.execute("UPDATE buys SET want = ? WHERE id = ?", (value, buy_id)).rowcount == 1
+        return c.execute(sql, args).rowcount == 1
 
 
 def said(db: DB) -> dict:

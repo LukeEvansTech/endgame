@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, design, images, mail, notify, runs, seen
+from fieldkit import collect, design, images, mail, notify, pages, runs, seen
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -227,6 +227,12 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     for r, side in [(r, 640) for r in picks + closing + new_buys] + [(r, 320) for r in rest]:
         if r["photo"]:
             photos.add(r["photo"], mail.thumb(s.img_dir / r["photo"], side))
+    if c.public_url:  # a link pressed in a mail needs the app's address
+        for b in closing + new_buys:
+            b["choices"] = [
+                (label, pages.mail_link(db, c, groupbuys.MAIL_PATH, buy=b["id"], want=v), tone)
+                for label, v, tone in groupbuys.WORDS
+            ]
     cover = runs.coverage(db, run_id)
     html = ENV.get_template("mail.html").render(
         picks=picks,
