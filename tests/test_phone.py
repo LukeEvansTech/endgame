@@ -199,3 +199,34 @@ def test_the_shared_routes_and_the_refusals(phone, monkeypatch):
     assert off.get("/api/v1/status").json()["next_run_at"] is None
     assert "watch for new listings is off" in off.get("/api/v1/new").json()["note"]
     assert runs.busy(db) is False
+
+
+def test_a_piece_is_given_a_state_from_the_phone_that_a_reload_keeps(phone):
+    client, db = phone
+    url = "/api/v1/collection/K3/state"
+    assert "lost: seller gone" in client.get("/api/v1/collection/K3").json()["states"]
+    given = client.put(url, json={"state": "lost: seller gone", "seen": "chase: not shipped"})
+    assert given.status_code == 200 and given.json()["state"] == "lost: seller gone"
+    # A page loaded before that change does not overwrite it.
+    stale = client.put(url, json={"state": "received", "seen": "chase: not shipped"})
+    assert stale.status_code == 409 and stale.json()["current"] == "lost: seller gone"
+    assert (
+        client.put(url, json={"state": "on fire", "seen": "lost: seller gone"}).status_code == 400
+    )
+    gone = client.put("/api/v1/collection/K9/state", json={"state": "sold", "seen": "sold"})
+    assert gone.status_code == 404
+    # Lost is closed, so off the On order page, and hidden with the cancelled orders.
+    assert [g["state"] for g in client.get("/api/v1/orders").json()["groups"]] == [
+        "group buy: in production"
+    ]
+    ids = [i["id"] for i in client.get("/api/v1/collection?hide=cancelled").json()["items"]]
+    assert "K3" not in ids
+    # A reload of the dataset keeps the app's word; the others take the dataset's.
+    collection.replace(db, [r | {"state": "received"} for r in RECORDS])
+    states = {i["id"]: i["state"] for i in collection.find(db)}
+    assert states == {
+        "K1": "received",
+        "K2": "received",
+        "K3": "lost: seller gone",
+        "K4": "received",
+    }

@@ -95,6 +95,8 @@ def migrate(c: sqlite3.Connection) -> None:
     add_column(c, "buys", "vote", "TEXT")
     add_column(c, "buys", "voted", "TEXT")
     add_column(c, "buys", "vote_rev", "INTEGER NOT NULL DEFAULT 0")
+    # When the app last gave the piece its state; a reload of the dataset keeps such a state.
+    add_column(c, "collection", "state_set", "TEXT NOT NULL DEFAULT ''")
     # A row still at version 0 has not been carried over: his old word is copied once. Asked of
     # the rows, not of the column having just been added, so a start cut short is finished.
     c.execute(

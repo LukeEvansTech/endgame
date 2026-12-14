@@ -1,5 +1,5 @@
-"""The phone's JSON under /api/v1: what the pages show, in the pages' words. It changes
-nothing here: the one write is fieldkit's own, a phone adding or removing itself for alerts
+"""The phone's JSON under /api/v1: what the pages show, in the pages' words. It writes two
+things: a piece's state, and fieldkit's own, a phone adding or removing itself for alerts
 (``/api/v1/devices/{token}``). Sign-in is the gateway's, as for the pages. Photos are the pages' own ``/img/<name>``,
 sent as paths on this server."""
 
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import Body, FastAPI, Request
 from fieldkit import api, scheduler
 from fieldkit.db import DB
 
@@ -21,7 +21,7 @@ NO_LISTINGS = (
 )
 WATCH_OFF = "The watch for new listings is off, so no shop is being read."
 NOT_LOADED = ("No collection yet", "The collection is loaded on the web app's Runs page.")
-HIDDEN = ("Nothing to show", "Cancelled orders are hidden. Settings shows them again.")
+HIDDEN = ("Nothing to show", "Cancelled and lost orders are hidden. Settings shows them again.")
 NO_MATCH = ("Nothing matches", "Reset the filters or clear the search to see more.")
 NO_ORDERS = ("Nothing on order", "Nothing is on order or waiting to be chased.")
 
@@ -164,7 +164,21 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         found = [i for i in collection.find(db) if i["id"] == piece_id]
         if not found:
             raise api.Problem(404, "No piece by that record id.")
-        return piece(found[0]) | {"facts": facts(found[0])}
+        i = found[0]
+        # the piece's own state is offered too, so a dataset word not on the list still shows chosen
+        return piece(i) | {
+            "facts": facts(i),
+            "states": list(dict.fromkeys([*collection.STATES, i["state"]])),
+        }
+
+    @app.put("/api/v1/collection/{piece_id}/state")
+    def give_state(piece_id: str, state: str = Body(...), seen: str = Body(...)) -> dict[str, Any]:
+        """``seen`` is the state the phone showed: a piece changed since is not overwritten."""
+        if state not in one_piece(piece_id)["states"]:
+            raise api.Problem(400, "That is not a state a piece can have.")
+        if not collection.set_state(db, piece_id, state, seen):
+            api.check_seen(seen, one_piece(piece_id)["state"])
+        return one_piece(piece_id)
 
     @app.get("/api/v1/orders")
     def orders() -> dict[str, Any]:

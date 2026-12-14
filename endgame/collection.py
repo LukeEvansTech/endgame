@@ -13,6 +13,21 @@ GROUPS = {
     "have": "On the shelf",
     "closed": "Cancelled, refunded or sold",
 }
+# What a piece can be given from the phone: the dataset's states, and one for a seller that is gone.
+LOST = "lost: seller gone"
+STATES = (
+    "received",
+    "assumed received",
+    "group buy, not yet shipped",
+    "chase: balance/ETA",
+    "chase: not shipped",
+    "check: shipped, no delivery record",
+    "cancelled",
+    "refunded",
+    "sold",
+    LOST,
+)
+GONE = ("cancel", "lost")  # the states the phone's hide setting leaves out
 COLUMNS = (
     "id, item, variant, category, maker, vendor, order_ref, bought, gbp_paid,"
     " gbp_is_estimate, seller_status, projected_ship, state"
@@ -72,13 +87,26 @@ def rows(records: list) -> list[tuple]:
 
 
 def replace(db: DB, records: list) -> int:
-    """Swap the whole collection for ``records`` in one transaction; returns how many."""
+    """Swap the whole collection for ``records`` in one transaction; returns how many. A state
+    given in the app outlives the swap: the app's word is the later one."""
     new = rows(records)
     with db.tx() as c:
+        kept = c.execute("SELECT state, state_set, id FROM collection WHERE state_set != ''")
+        kept = [tuple(r) for r in kept.fetchall()]
         c.execute("DELETE FROM collection")
         marks = ", ".join("?" * 13)
         c.executemany(f"INSERT INTO collection ({COLUMNS}) VALUES ({marks})", new)  # nosec B608
+        c.executemany("UPDATE collection SET state = ?, state_set = ? WHERE id = ?", kept)
     return len(new)
+
+
+def set_state(db: DB, piece: str, state: str, seen: str) -> int:
+    """Give a piece ``state`` if it still has the state ``seen``; returns how many rows changed."""
+    with db.tx() as c:
+        return c.execute(
+            "UPDATE collection SET state = ?, state_set = datetime('now') WHERE id = ? AND state = ?",
+            (state, piece, seen),
+        ).rowcount
 
 
 def owned(db: DB) -> dict[str, list[str]]:
@@ -128,7 +156,7 @@ def find(
     db: DB, show: str = "", category: str = "", vendor: str = "", q: str = "", hide: str = ""
 ) -> list[dict]:
     """Records for a page, newest purchase first, undated last. `hide="cancelled"` leaves the
-    cancelled ones out, unless the page asked for the group they are in."""
+    cancelled and lost ones out, unless the page asked for the group they are in."""
     out = []
     for r in db.all(
         "SELECT c.*, COALESCE(p.photo, '') photo FROM collection c LEFT JOIN piece_photos p"
@@ -138,7 +166,7 @@ def find(
         d["group"] = group(d["state"])
         if show and d["group"] != show:
             continue
-        if hide == "cancelled" and show != "closed" and d["state"].lower().startswith("cancel"):
+        if hide == "cancelled" and show != "closed" and d["state"].lower().startswith(GONE):
             continue
         if category and d["category"] != category:
             continue

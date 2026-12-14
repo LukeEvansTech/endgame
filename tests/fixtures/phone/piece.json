@@ -49,5 +49,18 @@
       "label": "Ships",
       "value": "Q1 2027"
     }
+  ],
+  "states": [
+    "received",
+    "assumed received",
+    "group buy, not yet shipped",
+    "chase: balance/ETA",
+    "chase: not shipped",
+    "check: shipped, no delivery record",
+    "cancelled",
+    "refunded",
+    "sold",
+    "lost: seller gone",
+    "group buy: in production"
   ]
 }
