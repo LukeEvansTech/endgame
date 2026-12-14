@@ -168,7 +168,9 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         # the dataset's word and the piece's own are offered too, so neither is lost to a change
         return piece(i) | {
             "facts": facts(i),
-            "states": list(dict.fromkeys([*collection.STATES, i["loaded"], i["state"]])),
+            "states": list(
+                dict.fromkeys(x for x in (*collection.STATES, i["loaded"], i["state"]) if x)
+            ),
             "version": i["version"],
         }
 
