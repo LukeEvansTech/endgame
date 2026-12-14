@@ -237,6 +237,15 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     html = ENV.get_template("mail.html").render(
         picks=picks,
         rest=rest,
+        grid=[
+            {
+                "name": r["name"],
+                "url": r["url"],
+                "photo": photos.src(r["photo"]),
+                "facts": " · ".join(x for x in (r["source"], r["price"]) if x),
+            }
+            for r in rest
+        ],
         new_buys=new_buys,
         closing=closing,
         notes=([f"{more} more new on the New page."] if more else [])
