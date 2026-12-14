@@ -254,10 +254,14 @@ def sent(db: DB, new: list[dict], closing: list[dict]) -> None:
         )
 
 
-def want(db: DB, buy_id: int, value: int) -> bool:
-    """His own word on a buy: 1 wanted, -1 not for him, 0 unsaid. False when there is none."""
+def want(db: DB, buy_id: int, value: int, held: int | None = None) -> bool:
+    """His own word on a buy: 1 wanted, -1 not for him, 0 unsaid. False when there is none.
+    With ``held`` (an Undo), only a buy that still holds that word is changed, in one step."""
+    sql, args = "UPDATE buys SET want = ? WHERE id = ?", [value, buy_id]
+    if held is not None:
+        sql, args = sql + " AND want = ?", args + [held]
     with db.tx() as c:
-        return c.execute("UPDATE buys SET want = ? WHERE id = ?", (value, buy_id)).rowcount == 1
+        return c.execute(sql, args).rowcount == 1
 
 
 def said(db: DB) -> dict:

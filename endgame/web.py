@@ -131,9 +131,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             groupbuys.want(db, buy_id, value)
             title = next(label for label, v, _ in groupbuys.WORDS if v == value)
             return title, f"{name} is marked as {said[value]}.", back, {"was": row["want"]}
-        if row["want"] != value:
+        if not groupbuys.want(db, buy_id, was, held=value):
             return "Left as it is", f"{name} has changed since, so nothing was changed.", back
-        groupbuys.want(db, buy_id, was)
         if was == 0:
             return "Mark removed", f"{name} is unmarked again.", back
         return "Mark put back", f"{name} is marked as {said[was]} again.", back
