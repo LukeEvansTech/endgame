@@ -23,6 +23,11 @@ WATCH_OFF = "The watch for new listings is off, so no shop is being read."
 NOT_LOADED = ("No collection yet", "The collection is loaded on the web app's Runs page.")
 HIDDEN = ("Nothing to show", "Cancelled and lost orders are hidden. Settings shows them again.")
 NO_MATCH = ("Nothing matches", "Reset the filters or clear the search to see more.")
+# A tile's badge has room for two words; the piece screen keeps the whole state.
+BADGE = {
+    "check: shipped, no delivery record": "check delivery",
+    "group buy, not yet shipped": "in group buy",
+}
 NO_ORDERS = ("Nothing on order", "Nothing is on order or waiting to be chased.")
 
 
@@ -60,7 +65,7 @@ def piece(i: dict) -> dict[str, Any]:
         "seller": i["vendor"] or "Seller not known",
         "bought": i["bought"] or "No date",
         "paid": paid(i),
-        "state": i["state"],
+        "state": BADGE.get(i["state"], i["state"]),
         "tone": "warn" if i["group"] == "open" else "plain",
         "photo": photo(i["photo"]),
     }
@@ -167,6 +172,7 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         i = found[0]
         # the dataset's word and the piece's own are offered too, so neither is lost to a change
         return piece(i) | {
+            "state": i["state"],
             "facts": facts(i),
             "states": list(
                 dict.fromkeys(x for x in (*collection.STATES, i["loaded"], i["state"]) if x)
