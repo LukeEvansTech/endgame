@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 
 from fieldkit import llm_cache, runs, seen
-from fieldkit.db import DB
+from fieldkit.db import DB, add_column
 
 SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + """
 CREATE TABLE IF NOT EXISTS listings (
@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS buys (
     liked INTEGER NOT NULL DEFAULT 0,
     reason TEXT NOT NULL DEFAULT '',
     photo TEXT NOT NULL DEFAULT '',
-    -- His own word: 1 wanted, -1 not for him, 0 unsaid.
+    -- His word before the shared verdict store: 1 good, -1 bad. Copied into vote once by
+    -- migrate and not read since; kept so an older release still finds what it wrote.
     want INTEGER NOT NULL DEFAULT 0,
     -- When a mail announced it as new ('baseline' for a first read's); NULL until then.
     announced TEXT,
@@ -88,7 +89,15 @@ CREATE TABLE IF NOT EXISTS collection (
 
 def migrate(c: sqlite3.Connection) -> None:
     """Columns added after the first release go here, one ``add_column`` each."""
-    del c
+    # His verdict on a buy as fieldkit's store keeps it: 'good', 'bad' or NULL, its version
+    # (from the clock, so no old write fits a later row) and when it last changed.
+    add_column(c, "buys", "vote", "TEXT")
+    add_column(c, "buys", "voted", "TEXT")
+    if add_column(c, "buys", "vote_rev", "INTEGER NOT NULL DEFAULT 0"):
+        c.execute(
+            "UPDATE buys SET vote_rev = CAST(strftime('%s', 'now') AS INTEGER),"
+            " vote = CASE want WHEN 1 THEN 'good' WHEN -1 THEN 'bad' END"
+        )
 
 
 def open_db(path: Path) -> DB:

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, guard, images, metrics, pages, runs, scheduler
+from fieldkit import design, guard, images, metrics, pages, runs, scheduler, verdict
 from fieldkit.db import DB
 
 from . import collection, groupbuys, phone, sweep
@@ -104,21 +104,23 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         )
 
     @app.post("/buy/{buy_id}/want")
-    def buy_want(buy_id: int, value: int = Form(...), back: str = Form("")):
-        if value not in (-1, 0, 1) or not groupbuys.want(db, buy_id, value):
+    def buy_want(buy_id: int, rating: str = Form(""), back: str = Form("")):
+        if rating not in ("", "good", "bad") or not groupbuys.rate(db, buy_id, rating):
             raise pages.not_found("Group buy not found", "Open Group buys", "/")
         show = back if back in ("mine", "coming") else ""
         return RedirectResponse(f"/?show={show}#buy-{buy_id}" if show else f"/#buy-{buy_id}", 303)
 
     def mail_want(fields: dict[str, str], undo: bool = False):
-        """A Good or Bad pressed in the mail, set through the page's own write. Undo
-        puts back what the press replaced, and only while the buy is as that press left it."""
+        """A Good or Bad pressed in the mail, set through the page's own write. Undo puts back
+        what the press replaced, and only while the buy is at the version that press left."""
+        # a mail sent before the shared store said want=1 or want=-1
+        rating = fields.get("rating") or {"1": "good", "-1": "bad"}.get(fields.get("want", ""), "")
+        was = fields.get("was", "")
         try:
-            buy_id, value = int(fields.get("buy", "")), int(fields.get("want", ""))
-            was = int(fields.get("was", "0"))
+            buy_id, seen = int(fields.get("buy", "")), int(fields.get("version", "0"))
         except ValueError as e:
             raise HTTPException(400) from e
-        if value not in (-1, 1) or was not in (-1, 0, 1):
+        if rating not in ("good", "bad") or was not in ("", "good", "bad"):
             raise HTTPException(400)
         row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
         if row is None:
@@ -126,16 +128,17 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         # the Open button goes to the list that shows the buy: one not open yet is on Coming up
         coming = not groupbuys.shape(row, today(), s.regions)["open"]
         name, back = row["name"], f"/{'?show=coming' if coming else ''}#buy-{buy_id}"
-        said = {1: "good", -1: "bad"}
         if not undo:
-            groupbuys.want(db, buy_id, value)
-            title = next(label for label, v, _ in groupbuys.WORDS if v == value)
-            return title, f"{name} is rated {said[value]}.", back, {"was": row["want"]}
-        if not groupbuys.want(db, buy_id, was, held=value):
+            replaced, rev = groupbuys.rate(db, buy_id, rating) or ("", 0)
+            title = verdict.WORDS[rating][0]
+            return title, f"{name} is rated {rating}.", back, {"was": replaced, "version": rev}
+        try:
+            groupbuys.rate(db, buy_id, was, seen)
+        except verdict.Stale:
             return "Left as it is", f"{name} has changed since, so nothing was changed.", back
-        if was == 0:
+        if not was:
             return "Rating removed", f"{name} is unrated again.", back
-        return "Rating put back", f"{name} is rated {said[was]} again.", back
+        return "Rating put back", f"{name} is rated {was} again.", back
 
     pages.mail_action(
         app,

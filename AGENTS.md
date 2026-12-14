@@ -49,10 +49,14 @@ holds what the code does not say.
   proxy rotation and captcha solving (2026-12-13) for a source that this does not open: use the
   lightest one that works. A source that is still blocked is recorded as failed and shown in
   coverage.
-- **A link pressed in the mail sets, never toggles**, through the write the page's button uses
-  (`groupbuys.want`). Its Undo puts back what that press replaced, and only while the buy still
-  holds the word it set: a buy has no revision, so a word changed away and back again still
-  counts as that press's. A shop listing has no action on its page, so none in the mail.
+- **A verdict on a buy has one write**, `groupbuys.rate`, which is fieldkit's `verdict.put` on the
+  `buys` table (`vote`, `vote_rev`, `voted`): the page's buttons, a link pressed in the mail and a
+  Never word all go through it. A link sets, never toggles; its Undo puts back what that press
+  replaced, and only while the buy is at the version the press left. A shop listing has no action
+  on its page, so none in the mail. The old `want` column is kept, unread, for an older release.
+- **What he rated goes to the model as two lists of names inside the listing's JSON**
+  (`groupbuys.said`), not through `verdict.told`: the names are the tracker's text, so they stay
+  in the prompt's data and never become prose beside his notes.
 - **Every scheduled pipeline alerts on the age of its last success**, not on errors or liveness.
 - **What Luke owns, paid and likes is not in this repository.** The collection is loaded into the
   database (`python -m endgame load`, or the Runs page) and the likes are typed into the app. Tests use made-up records only.
