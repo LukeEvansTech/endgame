@@ -249,3 +249,11 @@ def test_a_piece_is_given_a_state_from_the_phone_that_a_reload_keeps(phone):
     back = {"state": "group buy: in production", "seen": sold.json()["version"]}
     assert client.put("/api/v1/collection/K2/state", json=back).status_code == 200
     assert client.put(url, json={"state": "sold", "seen": True}).status_code == 422
+
+
+def test_a_tile_has_a_short_badge_and_the_piece_screen_the_whole_state(phone):
+    client, db = phone
+    long = "check: shipped, no delivery record"
+    collection.replace(db, [RECORDS[0] | {"state": long}])
+    assert client.get("/api/v1/collection").json()["items"][0]["state"] == "check delivery"
+    assert client.get("/api/v1/collection/K1").json()["state"] == long
