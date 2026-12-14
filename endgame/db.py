@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS buys (
     reason TEXT NOT NULL DEFAULT '',
     photo TEXT NOT NULL DEFAULT '',
     -- His word before the shared verdict store: 1 good, -1 bad. Copied into vote once by
-    -- migrate and not read since; kept so an older release still finds what it wrote.
+    -- migrate and neither read nor written since: a record of what was there, not a copy.
     want INTEGER NOT NULL DEFAULT 0,
     -- When a mail announced it as new ('baseline' for a first read's); NULL until then.
     announced TEXT,

@@ -106,8 +106,11 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     @app.post("/buy/{buy_id}/want")
     def buy_want(buy_id: int, rating: str = Form(""), value: str = Form(""), back: str = Form("")):
         if value:  # a page opened before the shared store posts value=1, 0 or -1
-            rating = {"1": "good", "-1": "bad", "0": ""}.get(value, "?")
-        if rating not in ("", "good", "bad") or not groupbuys.rate(db, buy_id, rating):
+            rating = {"1": "good", "-1": "bad", "0": "clear"}.get(value, "")
+        # a pressed button posts "clear"; a post that names no verdict changes nothing
+        if rating not in ("clear", "good", "bad") or not groupbuys.rate(
+            db, buy_id, rating.replace("clear", "")
+        ):
             raise pages.not_found("Group buy not found", "Open Group buys", "/")
         show = back if back in ("mine", "coming") else ""
         return RedirectResponse(f"/?show={show}#buy-{buy_id}" if show else f"/#buy-{buy_id}", 303)
@@ -122,7 +125,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             buy_id, seen = int(fields.get("buy", "")), int(fields.get("version", "0"))
         except ValueError as e:
             raise HTTPException(400) from e
-        if rating not in ("good", "bad") or was not in ("", "good", "bad"):
+        if rating not in ("good", "bad"):
             raise HTTPException(400)
         row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
         if row is None:
@@ -136,7 +139,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             return title, f"{name} is rated {rating}.", back, {"was": replaced, "version": rev}
         try:
             groupbuys.rate(db, buy_id, was, seen)
-        except verdict.Stale:
+        except (verdict.Stale, ValueError):  # ValueError: an Undo page from before the store
             return "Left as it is", f"{name} has changed since, so nothing was changed.", back
         if not was:
             return "Rating removed", f"{name} is unrated again.", back

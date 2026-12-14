@@ -53,7 +53,8 @@ holds what the code does not say.
   `buys` table (`vote`, `vote_rev`, `voted`): the page's buttons, a link pressed in the mail and a
   Never word all go through it. A link sets, never toggles; its Undo puts back what that press
   replaced, and only while the buy is at the version the press left. A shop listing has no action
-  on its page, so none in the mail. The old `want` column is kept, unread, for an older release.
+  on its page, so none in the mail. The old `want` column is kept, unread and unwritten:
+  going back to an older release would show his words as they were at the upgrade.
 - **What he rated goes to the model as two lists of names inside the listing's JSON**
   (`groupbuys.said`), not through `verdict.told`: the names are the tracker's text, so they stay
   in the prompt's data and never become prose beside his notes.

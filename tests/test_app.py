@@ -512,10 +512,12 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     mine = client.get("/?show=mine").text
     assert "GMK Late" in mine
     # The Good buy's button stands pressed and, with no value, would clear it; Bad would set.
-    assert 'name="rating" aria-pressed="true">Good<' in mine
+    assert 'name="rating" value="clear" aria-pressed="true">Good<' in mine
     assert 'name="rating" value="bad" aria-pressed="false">Bad<' in mine
     assert client.post(f"/buy/{late}/want", data={"rating": "five"}).status_code == 404
-    assert client.post(f"/buy/{late}/want", data={}).status_code == 200  # pressed again: cleared
+    assert client.post(f"/buy/{late}/want", data={"back": "mine"}).status_code == 404
+    assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] == "good"  # no verdict named
+    assert client.post(f"/buy/{late}/want", data={"rating": "clear"}).status_code == 200
     assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] is None
     client.post(f"/buy/{late}/want", data={"value": "1"})  # a page opened before the change
     assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] == "good"
@@ -577,6 +579,11 @@ def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
     # An Undo from an older press changes nothing once the buy has moved on.
     client.get(no, headers=press)
     assert word() == "bad"
+    # nor does an Undo page left open from before the store, whose was is a number
+    form["was"] = "0"
+    form["sig"] = pages.mail_link(
+        db, s.common, "/mail/want", **{k: v for k, v in form.items() if k not in ("sig", "undo")}
+    ).split("sig=")[1]
     stale = client.post("/mail/want", data=form, headers={"origin": BASE})
     assert "nothing was changed" in stale.text and word() == "bad"
 
