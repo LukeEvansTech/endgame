@@ -104,8 +104,8 @@ def replace(db: DB, records: list) -> int:
 
 
 def set_state(db: DB, piece: str, state: str, seen: str) -> str | None:
-    """Give a piece ``state`` if it still has the state ``seen``. Returns the state it has now,
-    which is ``seen``'s replacement when it had changed; None when there is no such piece."""
+    """Give a piece ``state`` if it still has the state ``seen``. Returns the state it had, which
+    is not ``seen`` when nothing was written; None when there is no such piece."""
     with db.tx() as c:
         c.execute("BEGIN IMMEDIATE")
         row = c.execute("SELECT state FROM collection WHERE id = ?", (piece,)).fetchone()
@@ -115,7 +115,7 @@ def set_state(db: DB, piece: str, state: str, seen: str) -> str | None:
             "UPDATE collection SET state = ?, state_set = datetime('now') WHERE id = ?",
             (state, piece),
         )
-        return state
+        return seen
 
 
 def owned(db: DB) -> dict[str, list[str]]:

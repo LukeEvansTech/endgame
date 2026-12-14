@@ -176,10 +176,10 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         """``seen`` is the state the phone showed: a piece changed since is not overwritten."""
         if state not in one_piece(piece_id)["states"]:
             raise api.Problem(400, "That is not a state a piece can have.")
-        now = collection.set_state(db, piece_id, state, seen)
-        if now is None:
+        had = collection.set_state(db, piece_id, state, seen)
+        if had is None:
             raise api.Problem(404, "No piece by that record id.")
-        api.check_seen(state, now)  # a piece changed since the phone loaded it keeps its state
+        api.check_seen(seen, had)  # a piece changed since the phone loaded it keeps its state
         return one_piece(piece_id)
 
     @app.get("/api/v1/orders")
