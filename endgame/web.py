@@ -120,10 +120,12 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             raise HTTPException(400) from e
         if value not in (-1, 1) or was not in (-1, 0, 1):
             raise HTTPException(400)
-        row = db.one("SELECT name, want FROM buys WHERE id = ?", buy_id)
+        row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
         if row is None:
             raise pages.not_found("Group buy not found", "Open Group buys", "/")
-        name, back = row["name"], f"/#buy-{buy_id}"
+        # the Open button goes to the list that shows the buy: one not open yet is on Coming up
+        coming = not groupbuys.shape(row, today(), s.regions)["open"]
+        name, back = row["name"], f"/{'?show=coming' if coming else ''}#buy-{buy_id}"
         said = {1: "wanted", -1: "not for you"}
         if not undo:
             groupbuys.want(db, buy_id, value)

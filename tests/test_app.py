@@ -546,10 +546,10 @@ def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
     s, db, state = env
     state["buys"] = [buy("old", "GMK Old", 30)]
     sweep.run(db, s)
-    state["buys"] += [buy("new", "GMK Fresh", 25)]
+    state["buys"] += [buy("new", "GMK Fresh", 25), buy("later", "KAT Later", 40, launch=10)]
     sweep.run(db, s)
     links = re.findall(r'href="https://endgame\.example\.test(/mail/want\?[^"]+)"', state["html"])
-    want, no = [html.unescape(x) for x in links]
+    want, no, later, _ = [html.unescape(x) for x in links]
     client = TestClient(create_app(s, db), base_url=BASE)
 
     def word():
@@ -562,6 +562,8 @@ def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
     assert client.get(want.replace("want=1", "want=-1")).status_code == 400  # not as signed
     page = client.get(want, headers=press).text
     assert "GMK Fresh is marked as wanted." in page and word() == 1
+    assert 'href="/#buy-' in page  # Open goes to the list the buy is on
+    assert 'href="/?show=coming#buy-' in client.get(later, headers=press).text
     client.get(want, headers=press)  # pressed twice: still the one word
     assert word() == 1 and "GMK Fresh" in client.get("/?show=mine").text
     form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', page)) | {"undo": "1"}
