@@ -13,7 +13,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from fieldkit import collect, design, runs
+from fieldkit import collect, runs, verdict
 from fieldkit.db import DB
 
 SOURCE = "KeycapLendar"
@@ -27,8 +27,6 @@ SOON = 7  # days left at which a buy he would want is called out in the mail
 LAST = 1  # and again
 FRESH = 30  # days an opened buy with no end date is still shown
 MAIL_PATH = "/mail/want"  # a word on a buy, pressed in the mail
-# The home page's two buttons, in the family's words: label, the value it sets, tone.
-WORDS = ((design.VERDICT["good"][0], 1, "ok"), (design.VERDICT["bad"][0], -1, "bad"))
 
 
 def _plain(v: dict) -> Any:
@@ -143,8 +141,9 @@ def store(db: DB, buys: list[dict], today: str) -> int:
     with db.tx() as c:
         c.executemany(
             "INSERT INTO buys (source, key, name, designer, launch, ends, url, image, vendors,"
-            " notes, first_seen, last_seen, announced)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " notes, first_seen, last_seen, announced, vote_rev)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+            " CAST(strftime('%s', 'now') AS INTEGER))"
             " ON CONFLICT(source, key) DO UPDATE SET name = excluded.name,"
             " designer = excluded.designer, launch = excluded.launch, ends = excluded.ends,"
             " url = excluded.url, image = excluded.image, vendors = excluded.vendors,"
@@ -201,7 +200,7 @@ def shape(r: Any, today: dt.date, regions: tuple[str, ...]) -> dict:
     d["open"] = (days is not None or opened) and not waits
     d["link"] = next((v["url"] for v in vendors if v["url"]), "") or d["url"]
     d["shops"] = ", ".join(v["name"] for v in vendors[:3])
-    d["mine"] = d["want"] == 1 or (d["liked"] >= 2 and d["want"] != -1)
+    d["mine"] = d["vote"] == "good" or (d["liked"] >= 2 and d["vote"] != "bad")
     return d
 
 
@@ -226,7 +225,7 @@ def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], l
     """What a mail carries: (new since the last mail, his own closing within a week). The
     second is a reason to send only when one of them has not been called out at this stage."""
     everything = find(db, today, regions) + find(db, today, regions, "coming")
-    new = [b for b in everything if b["announced"] is None and b["want"] != -1]
+    new = [b for b in everything if b["announced"] is None and b["vote"] != "bad"]
     closing = [
         b
         for b in find(db, today, regions, "mine")
@@ -254,22 +253,18 @@ def sent(db: DB, new: list[dict], closing: list[dict]) -> None:
         )
 
 
-def want(db: DB, buy_id: int, value: int, held: int | None = None) -> bool:
-    """His own word on a buy: 1 wanted, -1 not for him, 0 unsaid. False when there is none.
-    With ``held`` (an Undo), only a buy that still holds that word is changed, in one step."""
-    sql, args = "UPDATE buys SET want = ? WHERE id = ?", [value, buy_id]
-    if held is not None:
-        sql, args = sql + " AND want = ?", args + [held]
-    with db.tx() as c:
-        return c.execute(sql, args).rowcount == 1
+def rate(db: DB, buy_id: int, rating: str, seen: int | None = None) -> tuple[str, int] | None:
+    """His verdict on a buy, "good", "bad" or "" for none, the one write the page, the mail and
+    a Never word use: what it replaced and the version it left, or None when there is no buy."""
+    return verdict.put(db, "buys", buy_id, rating, seen)
 
 
 def said(db: DB) -> dict:
     """What he has said about past buys, for the model to rank the next ones against. The
     names are the tracker's text, so they go in the prompt's data, never among his notes."""
     out = {}
-    for label, value in (("he_wanted", 1), ("he_turned_down", -1)):
-        rows = db.all("SELECT name FROM buys WHERE want = ? ORDER BY id DESC LIMIT 40", value)
+    for label, value in (("he_wanted", "good"), ("he_turned_down", "bad")):
+        rows = db.all("SELECT name FROM buys WHERE vote = ? ORDER BY id DESC LIMIT 40", value)
         if rows:
             out[label] = [r["name"] for r in rows]
     return out

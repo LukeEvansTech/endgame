@@ -20,8 +20,8 @@
     <form class="rating" method="post" action="/buy/{{ b.id }}/want">
       <input type="hidden" name="back" value="{{ show }}">
       <div class="acts wrap">
-        {{ fkp.button(fk.verdict.good, "ok", name="value", value=0 if b.want == 1 else 1, pressed=b.want == 1) }}
-        {{ fkp.button(fk.verdict.bad, "bad", name="value", value=0 if b.want == -1 else -1, pressed=b.want == -1) }}
+        {{ fkp.button(fk.verdict.good, "ok", name="rating", value="clear" if b.vote == "good" else "good", pressed=b.vote == "good") }}
+        {{ fkp.button(fk.verdict.bad, "bad", name="rating", value="clear" if b.vote == "bad" else "bad", pressed=b.vote == "bad") }}
       </div>
     </form>
   </li>

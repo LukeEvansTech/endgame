@@ -15,7 +15,7 @@ from endgame import collection, config, groupbuys, judge, sweep
 from endgame.db import open_db
 from endgame.web import create_app
 from fastapi.testclient import TestClient
-from fieldkit import collect, runs
+from fieldkit import collect, pages, runs
 from PIL import Image
 
 RECORDS = [
@@ -508,14 +508,21 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     assert "no end date yet" in home
     assert "GMK" not in client.get("/?show=mine").text
     late = db.one("SELECT id FROM buys WHERE key = 'late'")["id"]
-    assert client.post(f"/buy/{late}/want", data={"value": "1"}).status_code == 200
+    assert client.post(f"/buy/{late}/want", data={"rating": "good"}).status_code == 200
     mine = client.get("/?show=mine").text
     assert "GMK Late" in mine
-    # The wanted buy's toggle stands pressed and would clear it; the other would set its own.
-    assert 'name="value" value="0" aria-pressed="true">Good<' in mine
-    assert 'name="value" value="-1" aria-pressed="false">Bad<' in mine
+    # The Good buy's button stands pressed and, with no value, would clear it; Bad would set.
+    assert 'name="rating" value="clear" aria-pressed="true">Good<' in mine
+    assert 'name="rating" value="bad" aria-pressed="false">Bad<' in mine
+    assert client.post(f"/buy/{late}/want", data={"rating": "five"}).status_code == 404
+    assert client.post(f"/buy/{late}/want", data={"back": "mine"}).status_code == 404
+    assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] == "good"  # no verdict named
+    assert client.post(f"/buy/{late}/want", data={"rating": "clear"}).status_code == 200
+    assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] is None
+    client.post(f"/buy/{late}/want", data={"value": "1"})  # a page opened before the change
+    assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] == "good"
     assert client.post(f"/buy/{late}/want", data={"value": "5"}).status_code == 404
-    assert client.post("/buy/999/want", data={"value": "1"}).status_code == 404
+    assert client.post("/buy/999/want", data={"rating": "good"}).status_code == 404
     assert client.get("/?show=nope").status_code == 404
     # A closed buy leaves the pages; a failed read changes nothing.
     state["buys"] = None
@@ -553,34 +560,71 @@ def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
     client = TestClient(create_app(s, db), base_url=BASE)
 
     def word():
-        return db.one("SELECT want FROM buys WHERE key = 'new'")["want"]
+        return db.one("SELECT vote FROM buys WHERE key = 'new'")["vote"]
 
     press = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-user": "?1"}
     press["sec-fetch-site"] = "cross-site"
     # A scanner or a prefetch that opens the link records nothing; it gets a button.
-    assert "Record it" in client.get(want).text and word() == 0
-    assert client.get(want.replace("want=1", "want=-1")).status_code == 400  # not as signed
+    assert "Record it" in client.get(want).text and word() is None
+    assert client.get(want.replace("rating=good", "rating=bad")).status_code == 400  # not as signed
     page = client.get(want, headers=press).text
-    assert "GMK Fresh is rated good." in page and word() == 1
+    assert "GMK Fresh is rated good." in page and word() == "good"
     assert 'href="/#buy-' in page  # Open goes to the list the buy is on
     assert 'href="/?show=coming#buy-' in client.get(later, headers=press).text
     client.get(want, headers=press)  # pressed twice: still the one word
-    assert word() == 1 and "GMK Fresh" in client.get("/?show=mine").text
+    assert word() == "good" and "GMK Fresh" in client.get("/?show=mine").text
     form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', page)) | {"undo": "1"}
     undone = client.post("/mail/want", data=form, headers={"origin": BASE})
-    assert "GMK Fresh is unrated again." in undone.text and word() == 0
-    # An Undo from an older press changes nothing once the buy has moved on.
+    assert "GMK Fresh is unrated again." in undone.text and word() is None
+    # An Undo from an older press changes nothing once the buy has moved on, even when the
+    # buy is back at the word that press set: its version is no longer the one it left.
     client.get(no, headers=press)
-    assert word() == -1
+    client.get(want, headers=press)
     stale = client.post("/mail/want", data=form, headers={"origin": BASE})
-    assert "nothing was changed" in stale.text and word() == -1
+    assert "nothing was changed" in stale.text and word() == "good"
+    # Nor does an Undo page left open from before the store, whose was is a number.
+    old = {"buy": form["buy"], "want": "1", "was": "0"}  # the fields that release signed
+    sig = pages.mail_link(db, s.common, "/mail/want", **old).split("sig=")[1]
+    form = old | {"sig": sig, "undo": "1"}
+    stale = client.post("/mail/want", data=form, headers={"origin": BASE})
+    assert "nothing was changed" in stale.text and word() == "good"
+
+
+def test_words_stored_before_the_shared_store_are_kept_and_an_old_mail_link_still_works(env):
+    s, db, state = env
+    state["buys"] = [buy(k, f"GMK {k}", 30) for k in "abcde"]
+    sweep.run(db, s)
+    # The table as the release before left it: no verdict columns, his words in want.
+    with db.tx() as c:
+        # vote_rev stays, at 0: a start cut short after adding the columns is finished too
+        for column in ("vote", "voted"):
+            c.execute(f"ALTER TABLE buys DROP COLUMN {column}")
+        c.execute("UPDATE buys SET vote_rev = 0")
+        c.execute("UPDATE buys SET want = 1 WHERE key IN ('a', 'b')")
+        c.execute("UPDATE buys SET want = -1 WHERE key = 'c'")
+    assert db.one("SELECT COUNT(*) n FROM buys WHERE want != 0")["n"] == 3
+    db = open_db(s.common.db_path)
+    votes = {r["key"]: r["vote"] for r in db.all("SELECT key, vote FROM buys")}
+    assert votes == {"a": "good", "b": "good", "c": "bad", "d": None, "e": None}
+    assert db.one("SELECT COUNT(*) n FROM buys WHERE vote_rev = 0")["n"] == 0
+    # Cleared, a word is not copied in again by the next start.
+    a = db.one("SELECT id FROM buys WHERE key = 'a'")["id"]
+    assert groupbuys.rate(db, a, "")[0] == "good"
+    db = open_db(s.common.db_path)
+    assert db.one("SELECT COUNT(*) n FROM buys WHERE vote IS NOT NULL")["n"] == 2
+    # A link from a mail sent before the change says want=-1, and is still his Bad.
+    old = pages.mail_link(db, s.common, "/mail/want", buy=a, want=-1).removeprefix(BASE)
+    client = TestClient(create_app(s, db), base_url=BASE)
+    press = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+    assert "GMK a is rated bad." in client.get(old, headers=press).text
+    assert db.one("SELECT vote FROM buys WHERE id = ?", a)["vote"] == "bad"
 
 
 def test_a_wanted_buy_is_called_out_a_week_before_and_on_its_last_day(env):
     s, db, state = env
     state["buys"] = [buy("w", "GMK Wanted", 10), buy("n", "GMK Not", 3)]
     sweep.run(db, s)
-    groupbuys.want(db, db.one("SELECT id FROM buys WHERE key = 'w'")["id"], 1)
+    groupbuys.rate(db, db.one("SELECT id FROM buys WHERE key = 'w'")["id"], "good")
     sweep.run(db, s)
     assert state["sent"] == []  # ten days left: not yet
     state["buys"] = [buy("w", "GMK Wanted", 6), buy("n", "GMK Not", 3)]
@@ -600,8 +644,8 @@ def test_what_he_said_is_told_to_the_model(env):
     state["buys"] = [buy("a", "GMK Yes", 9), buy("b", "GMK No", 9)]
     sweep.run(db, s)
     ids = {r["key"]: r["id"] for r in db.all("SELECT id, key FROM buys")}
-    groupbuys.want(db, ids["a"], 1)
-    groupbuys.want(db, ids["b"], -1)
+    groupbuys.rate(db, ids["a"], "good")
+    groupbuys.rate(db, ids["b"], "bad")
     assert groupbuys.said(db) == {"he_wanted": ["GMK Yes"], "he_turned_down": ["GMK No"]}
 
 
@@ -614,14 +658,14 @@ def test_a_closed_or_removed_buy_leaves_and_a_failed_read_mails_nothing(env):
     ]
     sweep.run(db, s)
     for r in db.all("SELECT id FROM buys"):
-        groupbuys.want(db, r["id"], 1)
+        groupbuys.rate(db, r["id"], "good")
     # The list now shows one closed early and no longer has another.
     state["buys"] = [buy("a", "GMK Closes", -1, live=False), buy("c", "GMK Stays", 5)]
     sweep.run(db, s)
     home = TestClient(create_app(s, db), base_url=BASE).get("/").text
     assert "GMK Stays" in home and "GMK Closes" not in home and "GMK Vanishes" not in home
     # Gone from the list, not from the record: his word on it is kept, and it can come back.
-    assert db.one("SELECT want, gone FROM buys WHERE key = 'b'")["want"] == 1
+    assert db.one("SELECT vote, gone FROM buys WHERE key = 'b'")["vote"] == "good"
     assert subject(state) == ["Endgame: 1 closing soon"]
     # A reminder is owed on the last day, but the list cannot be read: nothing goes.
     db.run("UPDATE buys SET ends = ? WHERE key = 'c'", day(1))
@@ -634,7 +678,7 @@ def test_a_moved_deadline_is_reminded_again(env):
     s, db, state = env
     state["buys"] = [buy("w", "GMK Wanted", 1)]
     sweep.run(db, s)
-    groupbuys.want(db, db.one("SELECT id FROM buys")["id"], 1)
+    groupbuys.rate(db, db.one("SELECT id FROM buys")["id"], "good")
     sweep.run(db, s)
     state["buys"] = [buy("w", "GMK Wanted", 30)]
     sweep.run(db, s)
@@ -685,4 +729,4 @@ def test_a_never_word_turns_a_buy_down(env):
     sweep.run(db, s)
     assert subject(state) == ["Endgame: 1 new group buy"]
     assert "GMK Fine" in state["html"] and "Novelties" not in state["html"]
-    assert db.one("SELECT want FROM buys WHERE key = 'n'")["want"] == -1
+    assert db.one("SELECT vote FROM buys WHERE key = 'n'")["vote"] == "bad"

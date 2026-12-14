@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, design, images, mail, notify, pages, runs, seen
+from fieldkit import collect, design, images, mail, notify, runs, seen, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -160,8 +160,8 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
     )
     for r in live:
         # A Never word turns a buy down as he would have: listed still, never mailed or ranked.
-        if r["want"] == 0 and unwanted(r["name"], [], mine["never"]):
-            db.run("UPDATE buys SET want = -1 WHERE id = ?", r["id"])
+        if not r["vote"] and unwanted(r["name"], [], mine["never"]):
+            groupbuys.rate(db, r["id"], "bad")
             continue
         # Every open buy is owed a photo, whether or not the model has spoken; a failed
         # download is tried again by the next sweep.
@@ -170,7 +170,7 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
             photo = images.download(r["image"], s.img_dir, referer=r["url"])
             db.run("UPDATE buys SET photo = ? WHERE id = ?", photo, r["id"])
         # Turned down, it is never ranked; unjudged otherwise, it waits for a later sweep.
-        if r["want"] == -1 or r["judged"] or not model.on or asks <= 0:
+        if r["vote"] == "bad" or r["judged"] or not model.on or asks <= 0:
             continue
         asks -= 1
         jpeg = images.as_jpeg((s.img_dir / photo).read_bytes(), 768) if photo else None
@@ -229,10 +229,7 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
             photos.add(r["photo"], mail.thumb(s.img_dir / r["photo"], side))
     if c.public_url:  # a link pressed in a mail needs the app's address
         for b in closing + new_buys:
-            b["choices"] = [
-                (label, pages.mail_link(db, c, groupbuys.MAIL_PATH, buy=b["id"], want=v), tone)
-                for label, v, tone in groupbuys.WORDS
-            ]
+            b["choices"] = verdict.mail(db, c, groupbuys.MAIL_PATH, buy=b["id"])
     cover = runs.coverage(db, run_id)
     html = ENV.get_template("mail.html").render(
         picks=picks,
@@ -366,14 +363,5 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         if notify_on:
             # Says why at once; the cluster's alert on the age of the last success is the net
             # under it. The error's name only: its message may quote a shop.
-            notify.send(
-                s.common.apprise_urls,
-                "Problem: the sweep crashed",
-                type(e).__name__,
-                s.common.link("/runs"),
-                "Open the runs",
-                db=db,
-                common=s.common,
-                collapse="sweep-crashed",
-            )
+            notify.crashed(db, s.common, e)
     return run_id
