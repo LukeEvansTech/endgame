@@ -583,10 +583,9 @@ def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
     stale = client.post("/mail/want", data=form, headers={"origin": BASE})
     assert "nothing was changed" in stale.text and word() == "good"
     # Nor does an Undo page left open from before the store, whose was is a number.
-    form["was"] = "0"
-    form["sig"] = pages.mail_link(
-        db, s.common, "/mail/want", **{k: v for k, v in form.items() if k not in ("sig", "undo")}
-    ).split("sig=")[1]
+    old = {"buy": form["buy"], "want": "1", "was": "0"}  # the fields that release signed
+    sig = pages.mail_link(db, s.common, "/mail/want", **old).split("sig=")[1]
+    form = old | {"sig": sig, "undo": "1"}
     stale = client.post("/mail/want", data=form, headers={"origin": BASE})
     assert "nothing was changed" in stale.text and word() == "good"
 
