@@ -5,7 +5,6 @@ import datetime as dt
 import html
 import io
 import json
-import os
 import re
 import secrets
 import sqlite3
@@ -44,8 +43,6 @@ BASE = "https://endgame.example.test"
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    for name in [n for n in os.environ if n.startswith("ENDGAME_")]:
-        monkeypatch.delenv(name)  # a setting from the shell must not reach a test
     monkeypatch.setenv("ENDGAME_DATA", str(tmp_path))
     monkeypatch.setenv("ENDGAME_PUBLIC_URL", "https://endgame.example.test")
     monkeypatch.setenv("ENDGAME_SMTP_HOST", "smtp.example.test")
