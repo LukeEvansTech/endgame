@@ -65,7 +65,7 @@ def env(tmp_path, monkeypatch):
     def send(*args):
         if state["mail"] == "sent":
             state["sent"].append(args[4])  # the subject
-            state["html"] = args[5]
+            state["html"], state["text"] = args[5:7]
         return state["mail"]
 
     def listing(_db, _model, _owned, _notes, told, _photo):
@@ -149,6 +149,7 @@ def test_a_source_that_starts_to_fail_is_one_alert_until_it_recovers(env, monkey
     assert alerts == [said, said]
     state["buys"] += [buy("new", "GMK Fresh", 25)]  # a mail goes: it names only what is failing
     sweep.run(db, s)
+    assert "Failing: Shop. The Runs" in state["text"]
     assert "Failing: Shop. The Runs" in state["html"] and "KeycapLendar" not in state["html"]
     state["buys"] = None  # a second one joins: only it is named
     sweep.run(db, s)

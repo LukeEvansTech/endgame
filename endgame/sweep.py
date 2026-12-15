@@ -231,6 +231,9 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     if c.public_url:  # a link pressed in a mail needs the app's address
         for b in closing + new_buys:
             b["choices"] = verdict.mail(db, c, groupbuys.MAIL_PATH, buy=b["id"])
+    notes = [f"Failing: {', '.join(failing)}. The Runs page says why."] if failing else []
+    notes += [f"{more} more new on the New page."] if more else []
+    notes += [f"{more_buys} more new group buys on the home page."] if more_buys else []
     html = ENV.get_template("mail.html").render(
         picks=picks,
         rest=rest,
@@ -245,9 +248,7 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
         ],
         new_buys=new_buys,
         closing=closing,
-        notes=([f"Failing: {', '.join(failing)}. The Runs page says why."] if failing else [])
-        + ([f"{more} more new on the New page."] if more else [])
-        + ([f"{more_buys} more new group buys on the home page."] if more_buys else []),
+        notes=notes,
         src=photos.src,
         icon=photos.src("icon"),
         title=subject,
@@ -259,7 +260,7 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     )
     lines = [f"{b['name']}  {b['when']}  {b['link']}" for b in closing + new_buys]
     lines += [f"{r['name']}  {r['price']}  {r['url']}" for r in picks + rest]
-    text = "\n".join([subject, ""] + lines)
+    text = "\n".join([subject, ""] + notes + lines)
     result = mail.send(
         c.smtp_host, c.smtp_port, c.mail_from, c.mail_to, subject, html, text, photos, "Endgame"
     )
