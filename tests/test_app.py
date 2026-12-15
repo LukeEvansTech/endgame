@@ -150,7 +150,7 @@ def test_a_source_that_starts_to_fail_is_one_alert_until_it_recovers(env, monkey
     sweep.run(db, s)
     assert alerts[2][0] == "Problem: KeycapLendar is failing"
     state["shop"], state["buys"] = [item("1")], []
-    sweep.run(db, s)
+    sweep.run(db, s, notify_on=False)  # a quiet sweep still sees them recover
     state["shop"], state["buys"] = [], None  # an empty read is a failed one
     sweep.run(db, s)
     assert len(alerts) == 4 and alerts[3][0] == "Problem: 2 sources are failing"

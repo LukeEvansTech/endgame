@@ -285,9 +285,9 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     return result
 
 
-def alert_failing(db: DB, s: Settings, run_id: int) -> None:
+def alert_failing(db: DB, s: Settings, run_id: int, notify_on: bool) -> None:
     """One alert naming the sources that began to fail, not one a sweep while they stay down. One
-    that recovers can alert again."""
+    that recovers can alert again, whether or not that sweep was a quiet one."""
     down = {
         r["name"]: r["error"]
         for r in db.all(
@@ -298,7 +298,7 @@ def alert_failing(db: DB, s: Settings, run_id: int) -> None:
     }
     told = [n for n in db.get(FAILING, []) if n in down]
     new = [n for n in down if n not in told]
-    if new:
+    if new and notify_on:
         sent = notify.send(
             s.common.apprise_urls,
             (
@@ -365,8 +365,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         if not sample and read_buys(db, s, run_id, s.judge_cap - len(picks) - len(rest)):
             today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
             new_buys, closing = groupbuys.due(db, today, s.regions)
-        if notify_on:
-            alert_failing(db, s, run_id)
+        if not sample:  # a sample does not read every source
+            alert_failing(db, s, run_id, notify_on)
         call = bool(new_buys) or groupbuys.uncalled(closing)
         # One mail carries only so many; the others are on the New page, and are not marked
         # as mailed.
