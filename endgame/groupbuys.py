@@ -26,7 +26,9 @@ DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 SOON = 7  # days left at which a buy he would want is called out in the mail
 LAST = 1  # and again
 FRESH = 30  # days an opened buy with no end date is still shown
-MAIL_PATH = "/mail/want"  # a word on a buy, pressed in the mail
+RATE_PATH = "/rate"  # the buys a mail listed, each with Good and Bad
+# shortcut: for links in mails sent before 2026-12-16; remove after 2027-01-15, with its route.
+MAIL_PATH = "/mail/want"
 
 
 def _plain(v: dict) -> Any:
@@ -254,7 +256,7 @@ def sent(db: DB, new: list[dict], closing: list[dict]) -> None:
 
 
 def rate(db: DB, buy_id: int, rating: str, seen: int | None = None) -> tuple[str, int] | None:
-    """His verdict on a buy, "good", "bad" or "" for none, the one write the page, the mail and
+    """His verdict on a buy, "good", "bad" or "" for none, the one write the page, the rate page and
     a Never word use: what it replaced and the version it left, or None when there is no buy."""
     return verdict.put(db, "buys", buy_id, rating, seen)
 

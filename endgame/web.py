@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, guard, images, metrics, pages, runs, scheduler, verdict
+from fieldkit import design, guard, images, mail, metrics, pages, runs, scheduler, verdict
 from fieldkit.db import DB
 
 from . import collection, groupbuys, phone, sweep
@@ -116,7 +116,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         return RedirectResponse(f"/?show={show}#buy-{buy_id}" if show else f"/#buy-{buy_id}", 303)
 
     def mail_want(fields: dict[str, str], undo: bool = False):
-        """A Good or Bad pressed in the mail, set through the page's own write. Undo puts back
+        """A Good or Bad pressed in a mail already sent, set through the page's own write. Undo puts back
         what the press replaced, and only while the buy is at the version that press left."""
         # a mail sent before the shared store said want=1 or want=-1
         rating = fields.get("rating") or {"1": "good", "-1": "bad"}.get(fields.get("want", ""), "")
@@ -153,6 +153,34 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         act=mail_want,
         undo=lambda fields: mail_want(fields, undo=True),
     )
+
+    def mailed(keys: list[str]) -> list[dict]:
+        """The buys a mail listed that have not closed or left the list, as the rate page draws them."""
+        sql = "SELECT * FROM buys WHERE id = ? AND gone = 0 AND (ends = '' OR ends >= ?)"
+        found = [db.one(sql, k, today().isoformat()) for k in keys]
+        return [
+            {
+                "key": b["id"],
+                "name": b["name"],
+                "url": b["link"],
+                "photo": f"/img/{b['photo']}" if b["photo"] else "",
+                "facts": " · ".join(x for x in (b["when"], b["shops"], b["reason"]) if x),
+                "rating": b["vote"] or "",
+                "version": b["vote_rev"],
+            }
+            for b in (groupbuys.shape(r, today(), s.regions) for r in found if r)
+        ]
+
+    verdict.rate_page(
+        app,
+        tpl,
+        db=db,
+        path=groupbuys.RATE_PATH,
+        items=mailed,
+        rate=lambda key, rating, seen: groupbuys.rate(db, int(key), rating, seen),
+        context=lambda _request: base("buys"),
+    )
+    mail.open_page(app, tpl)
 
     @app.get("/collection", response_class=HTMLResponse)
     def shelf(request: Request, show: str = "", category: str = "", vendor: str = "", q: str = ""):

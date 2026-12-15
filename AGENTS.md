@@ -6,7 +6,7 @@ holds what the code does not say.
 - Pipeline: `endgame/sweep.py` `run()` (sources, store, new since last time, never-words, model, mail
   and alert, then mark seen). The model prompt and verdict parsing: `judge.py`.
   Group buys and their deadlines (one tracker's public list, read in the same sweep; the home page): `groupbuys.py`.
-  The collection: `collection.py`. Sources: `sources.py`. Pages: `web.py` and `templates/`. The phone's JSON (`/api/v1`, read-only but for a piece's state and fieldkit's device registration): `phone.py`;
+  The collection: `collection.py`. Sources: `sources.py`. Pages: `web.py` and `templates/`. The phone's JSON (`/api/v1`, read-only but for a piece's state, the rate page's verdicts and fieldkit's device registration): `phone.py`, the rate page in `web.py`;
   its fixtures in `tests/fixtures/phone` are copied into `endgame-ios`, so retake both when a shape changes. The scheduler, storage
   helpers, collectors, mail and metrics come from `fieldkit`; change them there, not here.
 - Deployed on the talos-cluster (`kubernetes/apps/custom/endgame`), which alerts on
@@ -50,7 +50,7 @@ holds what the code does not say.
   lightest one that works. A source that is still blocked is recorded as failed, shown on
   the Runs page and alerted once, until it reads again.
 - **A verdict on a buy has one write**, `groupbuys.rate`, which is fieldkit's `verdict.put` on the
-  `buys` table (`vote`, `vote_rev`, `voted`): the page's buttons, a link pressed in the mail and a
+  `buys` table (`vote`, `vote_rev`, `voted`): the page's buttons, the rate page its mail opens and a
   Never word all go through it. A link sets, never toggles; its Undo puts back what that press
   replaced, and only while the buy is at the version the press left. A shop listing has no action
   on its page, so none in the mail. The old `want` column is kept, unread and unwritten:
