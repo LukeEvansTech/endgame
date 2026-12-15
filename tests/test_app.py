@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import time
 from urllib.parse import parse_qsl, urlsplit
 
@@ -369,7 +370,43 @@ def test_a_mail_and_its_alert_are_kept_in_the_history_and_a_failed_mail_as_faile
     sweep.run(db, s)
     kept = client.get("/api/v1/notifications").json()["items"]
     assert [k["tone"] for k in kept] == ["bad", "ok"]
-    assert len(alerts) == 1  # no alert for a mail that did not go
+    assert [a[1] for a, _ in alerts[1:]] == ["Problem: the mail failed"]  # and not of the pick
+
+
+def test_a_failed_mail_is_one_alert_until_a_mail_has_gone_out(env, monkeypatch):
+    s, db, state = env
+    alerts = []
+    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: alerts.append(a) or "sent")
+    sweep.run(db, s)
+    state["shop"].append(item("3"))
+    state["mail"] = "failed: SMTPException"
+    sweep.run(db, s, notify_on=False)  # quiet when asked to be
+    assert not alerts
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert [a[1] for a in alerts] == ["Problem: the mail failed"]
+    assert "SMTPException" in alerts[0][2]
+    state["mail"] = "sent"
+    sweep.run(db, s)
+    assert len(alerts) == 1
+    state["shop"].append(item("4"))
+    state["mail"] = "failed: SMTPException"
+    sweep.run(db, s)
+    assert [a[1] for a in alerts] == ["Problem: the mail failed"] * 2
+
+
+def test_a_crash_is_told_even_when_the_run_cannot_be_recorded(env, monkeypatch):
+    s, db, _ = env
+    alerts = []
+
+    def full(*_a, **_k):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: alerts.append(a) or "sent")
+    monkeypatch.setattr(sweep.runs, "finish", full)
+    with pytest.raises(sqlite3.OperationalError):
+        sweep.run(db, s)
+    assert [a[1] for a in alerts] == ["Problem: the sweep crashed"]
 
 
 def test_sign_out_shows_only_when_set_and_no_page_shows_a_credential(env, monkeypatch):

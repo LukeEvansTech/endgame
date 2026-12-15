@@ -265,7 +265,8 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     result = mail.send(
         c.smtp_host, c.smtp_port, c.mail_from, c.mail_to, subject, html, text, photos, "Endgame"
     )
-    notify.keep(db, subject, "", result, link=c.link("/"))
+    # With common=, a mail that failed is one quiet alert until one has gone out.
+    notify.keep(db, subject, "", result, link=c.link("/"), common=c)
     if result == "sent" and picks:
         first, extra = picks[0], len(picks) - 1
         title, body, button = notify.compose(
@@ -395,12 +396,13 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
                 break
             if result in ("sent", "nothing new") or not seen.baselined(db, name):
                 seen.commit(db, name, keys)
+        # No common=: alert_failing has already named the sources that failed.
         runs.finish(db, run_id, alerts=result)
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.exception("sweep crashed")
-        runs.finish(db, run_id, status="failed", error=type(e).__name__)
         if notify_on:
-            # Says why at once; the cluster's alert on the age of the last success is the net
-            # under it. The error's name only: its message may quote a shop.
+            # Says why at once, before a write that a full disk could refuse; the cluster's alert
+            # on the age of the last success is the net under it.
             notify.crashed(db, s.common, e)
+        runs.finish(db, run_id, status="failed", error=type(e).__name__)
     return run_id
