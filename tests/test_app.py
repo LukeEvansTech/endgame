@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import time
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from endgame import collection, config, groupbuys, judge, sweep
@@ -583,14 +584,17 @@ def test_the_first_read_is_a_baseline_and_a_new_buy_is_mailed_once(env):
     assert "a GMK set" in state["html"] and "https://near.example/new" in state["html"]
 
 
-def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
+def test_a_word_pressed_in_a_mail_already_sent_is_kept_once_and_undo_puts_it_back(env):
     s, db, state = env
     state["buys"] = [buy("old", "GMK Old", 30)]
     sweep.run(db, s)
     state["buys"] += [buy("new", "GMK Fresh", 25), buy("later", "KAT Later", 40, launch=10)]
     sweep.run(db, s)
-    links = re.findall(r'href="https://endgame\.example\.test(/mail/want\?[^"]+)"', state["html"])
-    want, no, later, _ = [html.unescape(x) for x in links]
+    ids = {r["key"]: r["id"] for r in db.all("SELECT id, key FROM buys")}
+    want, no, later = [
+        pages.mail_link(db, s.common, "/mail/want", buy=ids[k], rating=r).removeprefix(BASE)
+        for k, r in (("new", "good"), ("new", "bad"), ("later", "good"))
+    ]
     client = TestClient(create_app(s, db), base_url=BASE)
 
     def word():
@@ -622,6 +626,48 @@ def test_a_word_pressed_in_the_mail_is_kept_once_and_undo_puts_it_back(env):
     form = old | {"sig": sig, "undo": "1"}
     stale = client.post("/mail/want", data=form, headers={"origin": BASE})
     assert "nothing was changed" in stale.text and word() == "good"
+
+
+IPHONE = {"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)"}
+
+
+def button(state):
+    return html.unescape(re.search(r'href="([^"]+)"[^>]*>\s*Open in Endgame', state["html"])[1])
+
+
+def test_the_mails_button_opens_the_buys_it_lists_to_rate(env):
+    s, db, state = env
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sweep.run(db, s)
+    state["buys"] += [buy("new", "GMK Fresh", 25), buy("later", "KAT Later", 40, launch=10)]
+    sweep.run(db, s)
+    assert "/mail/want" not in state["html"]  # nothing is pressed in the mail
+    client = TestClient(create_app(s, db), base_url=BASE, follow_redirects=False)
+    link = button(state).removeprefix(BASE)
+    page = client.get(link).text
+    assert "GMK Fresh" in page and "KAT Later" in page and "GMK Old" not in page
+    there = client.get(link, headers=IPHONE).headers["location"]
+    assert there.startswith("endgame://rate?k=")
+    signed = dict(parse_qsl(urlsplit(there).query))
+    sheet = client.get("/api/v1/rate", params=signed).json()
+    assert [i["name"] for i in sheet["items"]] == ["GMK Fresh", "KAT Later"]
+    press = signed | {"rating": "good", "seen": sheet["items"][0]["version"]}
+    assert client.post("/api/v1/rate/0", json=press).json()["rating"] == "good"
+    assert db.one("SELECT vote FROM buys WHERE key = 'new'")["vote"] == "good"
+    assert client.post("/api/v1/rate/0", json=press | {"rating": "bad"}).status_code == 409
+    db.run("UPDATE buys SET ends = ? WHERE key = 'new'", day(-1))  # closed since the mail
+    assert client.post("/api/v1/rate/0", json=press).status_code == 404
+
+
+def test_the_button_of_a_mail_with_no_buys_opens_new(env):
+    s, db, state = env
+    sweep.run(db, s)
+    state["shop"].append(item("3"))
+    sweep.run(db, s)
+    client = TestClient(create_app(s, db), base_url=BASE, follow_redirects=False)
+    link = button(state).removeprefix(BASE)
+    assert client.get(link).headers["location"] == "/new"
+    assert client.get(link, headers=IPHONE).headers["location"] == "endgame://open?path=new"
 
 
 def test_words_stored_before_the_shared_store_are_kept_and_an_old_mail_link_still_works(env):

@@ -1,13 +1,13 @@
 {% import "fieldkit_mail.html" as m %}
-{% call m.frame(d, title, heading, summary, date, icon) %}
+{% call m.frame(d, title, heading, summary, date, icon, open) %}
   {% for n in notes %}{{ m.note(d, n, "warn") }}{% endfor %}
   {% if closing %}{{ m.section(d, "Closing soon, for you") }}{% endif %}
   {% for b in closing %}
-    {{ m.item(d, b.name, b.link, src(b.photo), b.when, b.shops, "Open group buy", b.reason, "warn", true, choices=b.choices) }}
+    {{ m.item(d, b.name, b.link, src(b.photo), b.when, b.shops, "Open group buy", b.reason, "warn", true) }}
   {% endfor %}
   {% if new_buys %}{{ m.section(d, "New group buys") }}{% endif %}
   {% for b in new_buys %}
-    {{ m.item(d, b.name, b.link, src(b.photo), b.when, b.shops, "Open group buy", b.reason, "ok", b.mine, choices=b.choices) }}
+    {{ m.item(d, b.name, b.link, src(b.photo), b.when, b.shops, "Open group buy", b.reason, "ok", b.mine) }}
   {% endfor %}
   {% if picks and (closing or new_buys) %}{{ m.section(d, "New in the shops, for you") }}{% endif %}
   {% for r in picks %}
@@ -17,5 +17,5 @@
   {{ m.section(d, "Everything else new") }}
   {{ m.grid(d, grid) }}
   {% endif %}
-  {{ m.end(d, web=web[0], label=web[1]) }}
+  {{ m.end(d) }}
 {% endcall %}

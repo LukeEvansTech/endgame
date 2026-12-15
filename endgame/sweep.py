@@ -228,9 +228,6 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     for r, side in [(r, 640) for r in picks + closing + new_buys] + [(r, 320) for r in rest]:
         if r["photo"]:
             photos.add(r["photo"], mail.thumb(s.img_dir / r["photo"], side))
-    if c.public_url:  # a link pressed in a mail needs the app's address
-        for b in closing + new_buys:
-            b["choices"] = verdict.mail(db, c, groupbuys.MAIL_PATH, buy=b["id"])
     notes = [f"Failing: {', '.join(failing)}. The Runs page says why."] if failing else []
     notes += [f"{more} more new on the New page."] if more else []
     notes += [f"{more_buys} more new group buys on the home page."] if more_buys else []
@@ -256,7 +253,11 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
         summary="",
         date=f"{day:%a %d %b}",
         d=design.mail("endgame"),
-        web=(c.link("/new"), "Open Endgame"),
+        # The group buys it lists, to rate; a mail with none is about the New page.
+        open=verdict.rate_app_link(
+            db, c, groupbuys.RATE_PATH, [b["id"] for b in closing + new_buys]
+        )
+        or mail.open_link(c, "/new", "new"),
     )
     lines = [f"{b['name']}  {b['when']}  {b['link']}" for b in closing + new_buys]
     lines += [f"{r['name']}  {r['price']}  {r['url']}" for r in picks + rest]
