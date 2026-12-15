@@ -254,7 +254,7 @@ def test_pages_and_mail_use_the_shared_design_and_load_nothing_from_elsewhere(en
     assert "//fonts." not in home and "cdn" not in home.lower()
     assert client.get("/design/app.css").status_code == 200
     assert client.get("/design/icons/endgame.svg").status_code == 200
-    assert "prefers-color-scheme: dark" in state["html"]  # the shared frame's dark colours
+    assert "prefers-color-scheme: light" in state["html"]  # the shared frame's light colours
     assert "Item 3" in state["html"]
 
 
