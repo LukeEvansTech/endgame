@@ -134,6 +134,7 @@ def test_a_source_that_starts_to_fail_is_one_alert_until_it_recovers(env, monkey
     s, db, state = env
     alerts, answer = [], {"is": "sent"}
     monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: alerts.append(a[1:4]) or answer["is"])
+    state["buys"] = [buy("old", "GMK Old", 30)]
     sweep.run(db, s)
     assert not alerts
     state["shop"] = None
@@ -144,8 +145,11 @@ def test_a_source_that_starts_to_fail_is_one_alert_until_it_recovers(env, monkey
     answer["is"] = "sent"
     sweep.run(db, s)  # the failed alert is sent again, then no more
     sweep.run(db, s)
-    said = ("Problem: Shop is failing", "Shop (TimeoutError)", s.common.link("/runs"))
+    said = ("Problem: Shop is failing", "TimeoutError", s.common.link("/runs"))
     assert alerts == [said, said]
+    state["buys"] += [buy("new", "GMK Fresh", 25)]  # a mail goes: it names only what is failing
+    sweep.run(db, s)
+    assert "Failing: Shop. The Runs" in state["html"] and "KeycapLendar" not in state["html"]
     state["buys"] = None  # a second one joins: only it is named
     sweep.run(db, s)
     assert alerts[2][0] == "Problem: KeycapLendar is failing"
@@ -153,7 +157,10 @@ def test_a_source_that_starts_to_fail_is_one_alert_until_it_recovers(env, monkey
     sweep.run(db, s, notify_on=False)  # a quiet sweep still sees them recover
     state["shop"], state["buys"] = [], None  # an empty read is a failed one
     sweep.run(db, s)
-    assert len(alerts) == 4 and alerts[3][0] == "Problem: 2 sources are failing"
+    assert len(alerts) == 4 and alerts[3][:2] == (
+        "Problem: 2 sources are failing",
+        "KeycapLendar, Shop",
+    )
 
 
 def test_a_never_word_hides_a_listing_and_a_sample_marks_nothing(env):

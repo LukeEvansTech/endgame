@@ -199,6 +199,7 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     more: int = 0,
     new_buys: list[dict] | None = None,
     closing: list[dict] | None = None,
+    failing: list[str] | None = None,
 ) -> str:
     """Mail the picks and the rest, or the weekly heartbeat when both are empty; 'sent',
     'off' or 'failed: <reason>'."""
@@ -244,7 +245,8 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
         ],
         new_buys=new_buys,
         closing=closing,
-        notes=([f"{more} more new on the New page."] if more else [])
+        notes=([f"Failing: {', '.join(failing)}. The Runs page says why."] if failing else [])
+        + ([f"{more} more new on the New page."] if more else [])
         + ([f"{more_buys} more new group buys on the home page."] if more_buys else []),
         src=photos.src,
         icon=photos.src("icon"),
@@ -285,9 +287,10 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     return result
 
 
-def alert_failing(db: DB, s: Settings, run_id: int, notify_on: bool) -> None:
+def alert_failing(db: DB, s: Settings, run_id: int, notify_on: bool) -> list[str]:
     """One alert naming the sources that began to fail, not one a sweep while they stay down. One
-    that recovers can alert again, whether or not that sweep was a quiet one."""
+    that recovers can alert again, whether or not that sweep was a quiet one.
+    Returns every source failing now, for the mail."""
     down = {
         r["name"]: r["error"]
         for r in db.all(
@@ -306,7 +309,7 @@ def alert_failing(db: DB, s: Settings, run_id: int, notify_on: bool) -> None:
                 if len(new) == 1
                 else f"Problem: {len(new)} sources are failing"
             ),
-            " · ".join(f"{n} ({down[n]})" for n in new),
+            down[new[0]] if len(new) == 1 else ", ".join(new),
             s.common.link("/runs"),
             "Open the runs",
             db=db,
@@ -316,15 +319,16 @@ def alert_failing(db: DB, s: Settings, run_id: int, notify_on: bool) -> None:
         if sent == "sent":
             told += new
     db.put(FAILING, told)
+    return list(down)
 
 
-def heartbeat(db: DB, s: Settings) -> str:
+def heartbeat(db: DB, s: Settings, failing: list[str]) -> str:
     """On a Monday with nothing to show, one short mail a week says the watch still runs."""
     day = dt.datetime.now(ZoneInfo(s.common.timezone))
     week = f"{day.isocalendar().year}-{day.isocalendar().week}"
     if not s.common.mail_on or day.weekday() != 0 or db.get(HEARTBEAT, "") == week:
         return "nothing new"
-    result = send(db, s, [], [])
+    result = send(db, s, [], [], failing=failing)
     if result == "sent":
         db.put(HEARTBEAT, week)
         return "nothing new"
@@ -365,8 +369,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         if not sample and read_buys(db, s, run_id, s.judge_cap - len(picks) - len(rest)):
             today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
             new_buys, closing = groupbuys.due(db, today, s.regions)
-        if not sample:  # a sample does not read every source
-            alert_failing(db, s, run_id, notify_on)
+        # a sample does not read every source
+        failing = [] if sample else alert_failing(db, s, run_id, notify_on)
         call = bool(new_buys) or groupbuys.uncalled(closing)
         # One mail carries only so many; the others are on the New page, and are not marked
         # as mailed.
@@ -375,9 +379,9 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         if not notify_on:
             result = "off" if new or call else "nothing new"
         elif picks or rest or call:
-            result = send(db, s, picks, rest, more, new_buys, closing if call else [])
+            result = send(db, s, picks, rest, more, new_buys, closing if call else [], failing)
         else:
-            result = heartbeat(db, s)
+            result = heartbeat(db, s, failing)
         if result == "sent":
             ids = [(runs.now(), r["id"]) for r in picks + rest]
             with db.tx() as c:
