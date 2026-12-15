@@ -11,8 +11,9 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
   in the app's database, never in this repository. A piece's state (received, lost and so on) is
   set on the phone, and a later load keeps it.
 - **New**: products the shops added since the last sweep, ranked against the collection and my
-  notes by a model. A daily email carries them with photos and a coverage line per shop; a day
-  with nothing new is silent, and a Monday with nothing says the watch still runs.
+  notes by a model. A daily email carries them with photos; a day with nothing new is silent, and a
+  Monday with nothing says the watch still runs. A shop that starts to fail, or reads as empty,
+  is an alert, once until it recovers; every shop's last read is on the Runs page.
 - **Likes**: notes for the judge in my own words, and words that hide a listing.
 
 Every shop is read from its Shopify product feed (`endgame/sources.py`). Without

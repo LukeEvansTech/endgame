@@ -130,6 +130,32 @@ def test_a_failed_source_is_not_a_success_and_retires_nothing(env):
     assert db.one("SELECT COUNT(*) n FROM listings")["n"] == 2
 
 
+def test_a_source_that_starts_to_fail_is_one_alert_until_it_recovers(env, monkeypatch):
+    s, db, state = env
+    alerts, answer = [], {"is": "sent"}
+    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: alerts.append(a[1:4]) or answer["is"])
+    sweep.run(db, s)
+    assert not alerts
+    state["shop"] = None
+    sweep.run(db, s, notify_on=False)
+    assert not alerts
+    answer["is"] = "failed: push"
+    sweep.run(db, s)
+    answer["is"] = "sent"
+    sweep.run(db, s)  # the failed alert is sent again, then no more
+    sweep.run(db, s)
+    said = ("Problem: Shop is failing", "Shop (TimeoutError)", s.common.link("/runs"))
+    assert alerts == [said, said]
+    state["buys"] = None  # a second one joins: only it is named
+    sweep.run(db, s)
+    assert alerts[2][0] == "Problem: KeycapLendar is failing"
+    state["shop"], state["buys"] = [item("1")], []
+    sweep.run(db, s)
+    state["shop"], state["buys"] = [], None  # an empty read is a failed one
+    sweep.run(db, s)
+    assert len(alerts) == 4 and alerts[3][0] == "Problem: 2 sources are failing"
+
+
 def test_a_never_word_hides_a_listing_and_a_sample_marks_nothing(env):
     s, db, state = env
     db.put(sweep.LIKES, {"notes": "", "never": ["Deskmat"]})

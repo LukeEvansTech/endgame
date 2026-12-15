@@ -17,5 +17,5 @@
   {{ m.section(d, "Everything else new") }}
   {{ m.grid(d, grid) }}
   {% endif %}
-  {{ m.end(d, coverage, web[0], web[1]) }}
+  {{ m.end(d, web=web[0], label=web[1]) }}
 {% endcall %}
