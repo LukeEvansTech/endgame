@@ -51,9 +51,6 @@ LISTINGS = [
 
 @pytest.fixture
 def phone(tmp_path, monkeypatch):
-    for name in [n for n in os.environ if n.startswith("ENDGAME_")]:
-        if name != "ENDGAME_WRITE_FIXTURES":
-            monkeypatch.delenv(name)  # a setting from the shell must not reach a test
     monkeypatch.setenv("ENDGAME_DATA", str(tmp_path))
     monkeypatch.setenv("ENDGAME_PUBLIC_URL", "https://endgame.example.test")
     s = config.load()
