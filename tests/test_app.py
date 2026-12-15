@@ -65,7 +65,7 @@ def env(tmp_path, monkeypatch):
     def send(*args):
         if state["mail"] == "sent":
             state["sent"].append(args[4])  # the subject
-            state["html"], state["text"] = args[5:7]
+            state["html"], state["text"] = args[5], args[6]
         return state["mail"]
 
     def listing(_db, _model, _owned, _notes, told, _photo):
