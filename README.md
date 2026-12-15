@@ -14,7 +14,8 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
   notes by a model. A daily email carries them with photos; a day with nothing new is silent, and a
   Monday with nothing says the watch still runs. A shop that starts to fail, or reads as empty,
   is an alert on the phone
-  (or an Apprise channel), once until it recovers, and one line in the mail while it lasts. Every
+  (or an Apprise channel), once until it recovers, and one line in the mail while it lasts. A
+  mail that could not be sent is one quiet alert too, until a mail has gone out. Every
   shop's last read is on the Runs page.
 - **Likes**: notes for the judge in my own words, and words that hide a listing.
 
