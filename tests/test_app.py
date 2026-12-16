@@ -665,6 +665,11 @@ def test_a_word_pressed_in_a_mail_already_sent_is_kept_once_and_undo_puts_it_bac
 IPHONE = {"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)"}
 
 
+def phone_calls(client, version):
+    agent = {"user-agent": f"Endgame/{version} (10; iOS 27.2)"}
+    assert client.get("/api/v1/status", headers=agent).status_code == 200
+
+
 def button(state):
     return html.unescape(re.search(r'href="([^"]+)"[^>]*>\s*Open in Endgame', state["html"])[1])
 
@@ -680,6 +685,8 @@ def test_the_mails_button_opens_the_buys_it_lists_to_rate(env):
     link = button(state).removeprefix(BASE)
     page = client.get(link).text
     assert "GMK Fresh" in page and "KAT Later" in page and "GMK Old" not in page
+    assert client.get(link, headers=IPHONE).status_code == 200  # no phone on record: the page
+    phone_calls(client, "0.5.0")
     there = client.get(link, headers=IPHONE).headers["location"]
     assert there.startswith("endgame://rate?k=")
     signed = dict(parse_qsl(urlsplit(there).query))
@@ -701,7 +708,111 @@ def test_the_button_of_a_mail_with_no_buys_opens_new(env):
     client = TestClient(create_app(s, db), base_url=BASE, follow_redirects=False)
     link = button(state).removeprefix(BASE)
     assert client.get(link).headers["location"] == "/new"
+    # With no phone on record, or one too old to open the link, it is the page.
+    assert client.get(link, headers=IPHONE).headers["location"] == "/new"
+    phone_calls(client, "0.4.0")
+    assert client.get(link, headers=IPHONE).headers["location"] == "/new"
+    phone_calls(client, "0.5.0")
     assert client.get(link, headers=IPHONE).headers["location"] == "endgame://open?path=new"
+
+
+def test_a_buy_links_to_the_uk_shop_and_to_its_own_page(env):
+    s, db, state = env
+
+    def at(*vendors, **more):
+        keys = ("name", "region", "url")
+        return {"vendors": [dict(zip(keys, v)) for v in vendors]} | more
+
+    uk, far = ("proto[Typist]", "United Kingdom"), ("Far", "America", "https://far.example/x")
+    state["buys"] = [
+        buy("has", "GMK Has", 30, **at(far, (*uk, "https://uk.example/has"))),
+        buy(
+            "same", "GMK Same", 30, **at((*uk, "https://uk.example/s"), url="https://uk.example/s")
+        ),
+        buy("listed", "GMK Listed R2", 30, **at(far, (*uk, ""))),
+        buy("missed", "DCS Missed", 30, **at(far)),
+        buy("nearly", "GMK Listed R3", 30, **at(far, (*uk, ""))),
+        buy("none", "GMK None", 30, **at(far)),
+        buy("late", "GMK 春", 30, **at((*uk, ""), ("Other UK", uk[1], "https://other.example/l"))),
+        buy("old", "GMK Old", 30, **at(far)),
+    ]
+    shop = [
+        ("GMK CYL Listed R2 Keycap Set (Coming Soon)", "soon", ["Keycaps"]),
+        ("GMK CYL Listed R2 Keycap Set (Group Buy)", "live", ["Keycaps", "Live GB"]),
+        ("DCS Missed Keycaps (Group Buy)", "missed", ["Live GB"]),
+        ("GMK None Keycap Set (Group Buy)", "last-year", ["Closed GB"]),
+        ("GMK None Keycap Set", "in-stock", []),
+        ("GMK 夏 Keycap Set (Group Buy)", "summer", ["Live GB"]),
+    ]
+    items = [collect.Item(k, n, f"https://uk.example/{k}", tags=t) for n, k, t in shop]
+    for i in items:
+        i.source = groupbuys.UK_SOURCE
+    old = "https://uk.example/old"
+    sweep.store(
+        db, [collect.Item("old", "GMK Old (Group Buy)", old, "", "", ["Live GB"], "Prototypist")]
+    )
+    db.run("UPDATE listings SET last_seen = '2026-01-01 07:00:00'")  # since taken off the shop
+    sweep.store(db, items)
+    sweep.run(db, s)
+    today = dt.date.fromisoformat(day(0))
+    found = groupbuys.find(db, today, s.regions)
+    links = {b["key"]: b["links"] for b in found}
+    store = "Open at proto[Typist]"
+
+    def own(key):
+        return ("Open group buy", "https://ic.example/" + key)
+
+    assert links == {
+        "has": [(store, "https://uk.example/has"), own("has")],
+        "same": [(store, "https://uk.example/s")],  # one address, one link
+        "listed": [(store, "https://uk.example/live"), own("listed")],
+        "missed": [(store, "https://uk.example/missed"), own("missed")],
+        "nearly": [(store, groupbuys.UK_BUYS), own("nearly")],  # no page of its own yet
+        "none": [own("none")],  # and not the shop of another region
+        "late": [("Open at Other UK", "https://other.example/l"), own("late")],
+        "old": [own("old")],
+    }
+    home = TestClient(create_app(s, db), base_url=BASE).get("/").text
+    db.run("UPDATE buys SET announced = NULL")
+    sweep.run(db, s)
+    for text in (home, state["html"]):
+        assert text.count(f">{store}</a>") == 5 and text.count(">Open group buy</a>") == 7
+        assert "far.example" not in text
+    client = TestClient(create_app(s, db), base_url=BASE)
+    link = button(state).removeprefix(BASE)
+    assert client.get(link).text.count(f">{store}</a>") == 5  # the rate page, and the phone's
+    signed = dict(parse_qsl(urlsplit(link).query))
+    sheet = client.get("/api/v1/rate", params={k: signed[k] for k in ("k", "sig")}).json()
+    phone = {i["name"]: (i["url"], i.get("links", [])) for i in sheet["items"]}
+    at_has = [{"label": store, "url": "https://uk.example/has"}]
+    assert phone["GMK Has"] == ("https://ic.example/has", at_has)
+    assert phone["GMK Same"] == ("", [{"label": store, "url": "https://uk.example/s"}])
+    assert phone["GMK None"] == ("https://ic.example/none", [])
+
+
+def test_a_reason_speaks_to_its_reader(env):
+    said = {
+        "New set; he owns dozens, like his GMK One": "New set; you own dozens, like your GMK One",
+        "He already has two, and it is new to him": "You already have two, and it is new to you",
+        "a shop he rated Good": "a shop you rated Good",
+        "His boards": "Your boards",
+        "HE switches, close to this and the rest": "HE switches, close to this and the rest",
+        "He doesn't own this line": "",
+        "he sometimes buys these": "",
+        "He still doesn't own one": "",
+        "close to one of his": "",
+        "a line he's fond of": "",  # not put right, so left out
+    }
+    assert {k: judge.to_you(k) for k in said} == said
+    assert judge.verdict({"like": 3, "reason": "he owns dozens"}) == (3, "you own dozens")
+    s, db, state = env
+    state["buys"] = [buy("a", "GMK A", 30)]
+    sweep.run(db, s)
+    db.run("UPDATE buys SET reason = 'like his GMK One'")
+    db.run("UPDATE listings SET reason = 'he buys many' WHERE key = '1'")
+    again = open_db(s.common.db_path)  # what was stored before the check is put right at a start
+    assert again.one("SELECT reason FROM buys")["reason"] == "like your GMK One"
+    assert again.one("SELECT reason FROM listings WHERE key = '1'")["reason"] == "you buy many"
 
 
 def test_words_stored_before_the_shared_store_are_kept_and_an_old_mail_link_still_works(env):
@@ -760,7 +871,7 @@ def test_what_he_said_is_told_to_the_model(env):
     ids = {r["key"]: r["id"] for r in db.all("SELECT id, key FROM buys")}
     groupbuys.rate(db, ids["a"], "good")
     groupbuys.rate(db, ids["b"], "bad")
-    assert groupbuys.said(db) == {"he_wanted": ["GMK Yes"], "he_turned_down": ["GMK No"]}
+    assert groupbuys.said(db) == {"you_wanted": ["GMK Yes"], "you_turned_down": ["GMK No"]}
 
 
 def test_a_closed_or_removed_buy_leaves_and_a_failed_read_mails_nothing(env):

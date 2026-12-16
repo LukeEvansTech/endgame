@@ -259,7 +259,10 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
         )
         or mail.open_link(c, "/new", "new"),
     )
-    lines = [f"{b['name']}  {b['when']}  {b['link']}" for b in closing + new_buys]
+    lines = [
+        "  ".join([b["name"], b["when"], *(url for _, url in b["links"])])
+        for b in closing + new_buys
+    ]
     lines += [f"{r['name']}  {r['price']}  {r['url']}" for r in picks + rest]
     text = "\n".join([subject, ""] + notes + lines)
     result = mail.send(

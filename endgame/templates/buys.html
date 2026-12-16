@@ -9,14 +9,16 @@
 <ul class="grid grid-big">
   {% for b in buys %}
   <li class="cell" id="buy-{{ b.id }}">
-    <a class="cell-link" href="{{ b.link }}" rel="noopener noreferrer">
+    <div class="cell-body">
       <span class="cell-head"><span>{{ b.when }}{% if b.mine %} {{ fkp.badge("For you", "ok") }}{% endif %}</span><span class="num">{{ b.ends or b.launch }}</span></span>
-      <span class="ph">{% if b.photo %}<img src="/img/{{ b.photo }}" alt="" loading="lazy" decoding="async">{% else %}<span class="no-ph">No photo</span>{% endif %}</span>
-      <span class="t">{{ b.name }}</span>
+      <a class="ph" href="{{ b.link or '#buy-' ~ b.id }}" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">{% if b.photo %}<img src="/img/{{ b.photo }}" alt="" loading="lazy" decoding="async">{% else %}<span class="no-ph">No photo</span>{% endif %}</a>
+      <span class="t"><a href="{{ b.link or '#buy-' ~ b.id }}" rel="noopener noreferrer">{{ b.name }}</a></span>
       <span class="small">{{ b.designer or 'Designer not known' }}</span>
       <span class="small">{{ b.shops or 'No shop listed yet' }}</span>
       {% if b.reason %}<span class="small">{{ b.reason }}</span>{% endif %}
-    </a>
+      {% for label, url in b.links %}<span class="small"><a href="{{ url }}" rel="noopener noreferrer">{{ label }}</a></span>
+      {% endfor %}
+    </div>
     <form class="rating" method="post" action="/buy/{{ b.id }}/want">
       <input type="hidden" name="back" value="{{ show }}">
       <div class="acts wrap">

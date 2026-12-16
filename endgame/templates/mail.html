@@ -1,13 +1,17 @@
 {% import "fieldkit_mail.html" as m %}
+{% macro buy(b, tone, big) %}
+  {%- set first = b.links | first or ("", "") %}{% set second = b.links[1:] | first or ("", "") -%}
+  {{ m.item(d, b.name, first[1] or open, src(b.photo), b.when, b.shops, first[0], b.reason, tone, big, other=second[1], other_label=second[0]) }}
+{%- endmacro %}
 {% call m.frame(d, title, heading, summary, date, icon, open) %}
   {% for n in notes %}{{ m.note(d, n, "warn") }}{% endfor %}
   {% if closing %}{{ m.section(d, "Closing soon, for you") }}{% endif %}
   {% for b in closing %}
-    {{ m.item(d, b.name, b.link, src(b.photo), b.when, b.shops, "Open group buy", b.reason, "warn", true) }}
+    {{ buy(b, "warn", true) }}
   {% endfor %}
   {% if new_buys %}{{ m.section(d, "New group buys") }}{% endif %}
   {% for b in new_buys %}
-    {{ m.item(d, b.name, b.link, src(b.photo), b.when, b.shops, "Open group buy", b.reason, "ok", b.mine) }}
+    {{ buy(b, "ok", b.mine) }}
   {% endfor %}
   {% if picks and (closing or new_buys) %}{{ m.section(d, "New in the shops, for you") }}{% endif %}
   {% for r in picks %}

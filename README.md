@@ -6,6 +6,7 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
   the ones for me and the ones still to open. They come from KeycapLendar's public list, read
   with each sweep. The email carries new ones, and the ones I want a week and a day before
   they close; its button opens those same ones, in the phone app or the browser, to rate.
+  Each links to the UK shop that runs it, when there is one, and to the buy's own page.
 - **Collection** and **On order**: what I own, what I paid, who from, and the orders and group
   buys still to arrive. The records are built outside the app and loaded as one file; they live
   in the app's database, never in this repository. A piece's state (received, lost and so on) is
