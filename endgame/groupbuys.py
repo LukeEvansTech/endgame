@@ -26,6 +26,11 @@ DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 SOON = 7  # days left at which a buy he would want is called out in the mail
 LAST = 1  # and again
 FRESH = 30  # days an opened buy with no end date is still shown
+# The UK shop on the tracker, as it and the shop's own feed (sources.py) name it. A buy of its with
+# no address yet opens its page of live group buys.
+UK, UK_SHOP, UK_SOURCE = "United Kingdom", "proto[Typist]", "Prototypist"
+UK_BUYS = "https://prototypist.net/collections/live-group-buys"
+OWN_PAGE = "Open group buy"  # the words on the link to a buy's own page
 RATE_PATH = "/rate"  # the buys a mail listed, each with Good and Bad
 # shortcut: for links in mails sent before 2026-12-16; remove after 2027-01-15, with its route.
 MAIL_PATH = "/mail/want"
@@ -133,12 +138,51 @@ def read(today: str) -> list[dict]:
     return list(found.values())
 
 
+def _sells_in(vendor: dict, region: str) -> bool:
+    """The tracker gives a shop one region or several, as "Europe, Germany"."""
+    return region in re.split(r",\s*", vendor["region"])
+
+
+def _same(text: str) -> str:
+    """A set's name without what one list writes and the other leaves out."""
+    text = re.sub(r"\((?:group buy|coming soon)\)|keycap set|keycaps|\bcyl\b", " ", text.lower())
+    return " ".join(re.split(r"[\s()\[\]:;,.'\"/–-]+", text)).strip()
+
+
+def in_stock(db: DB) -> dict[str, str]:
+    """The UK shop's pages for buys that are open or coming, by name, from its feed as last
+    read. An open buy's page wins over its "coming soon" one."""
+    found: dict[str, str] = {}
+    rows = db.all(
+        "SELECT name, url, tags FROM listings WHERE source = ?1"
+        " AND last_seen = (SELECT MAX(last_seen) FROM listings WHERE source = ?1)",
+        UK_SOURCE,
+    )
+    for word, tag in (("(coming soon)", ""), ("(group buy)", "Live GB")):
+        for r in rows:
+            if word in r["name"].lower() and (not tag or tag in json.loads(r["tags"])):
+                found[_same(r["name"])] = r["url"]
+    return found
+
+
+def with_uk(buy: dict, pages: dict[str, str]) -> list[dict]:
+    """The buy's shops, with the UK shop's own page where the tracker gives no address for a UK
+    shop or names none. Only the same name is a match: a wrong page is worse than none."""
+    page = pages.get(_same(buy["name"]), "")
+    uk = [v for v in buy["vendors"] if _sells_in(v, UK)]
+    if not page or any(v["url"] for v in uk):
+        return buy["vendors"]
+    rest = [v for v in buy["vendors"] if v["name"] != UK_SHOP]
+    return rest + [{"name": UK_SHOP, "region": UK, "url": page}]
+
+
 def store(db: DB, buys: list[dict], today: str) -> int:
     """Record what the list showed and return how many are live. The first read's buys are a
     baseline: never announced. A closed buy is not added, but one already stored is brought
     up to date, and one the list no longer has is marked gone while it still looks open."""
     stamp = runs.now()
-    live = [b for b in buys if b["live"]]
+    pages = in_stock(db)
+    live = [b | {"vendors": with_uk(b, pages)} for b in buys if b["live"]]
     first = db.one("SELECT 1 FROM buys WHERE source = ? LIMIT 1", SOURCE) is None
     with db.tx() as c:
         c.executemany(
@@ -200,7 +244,16 @@ def shape(r: Any, today: dt.date, regions: tuple[str, ...]) -> dict:
         d["when"] = "Ends today" if days == 0 else f"{days} day{'' if days == 1 else 's'} left"
     d["vendors"], d["days"] = vendors, days
     d["open"] = (days is not None or opened) and not waits
-    d["link"] = next((v["url"] for v in vendors if v["url"]), "") or d["url"]
+    # Where he orders: a shop in his first region. Never another region's in its place.
+    near = [v for v in vendors if regions and _sells_in(v, regions[0])]
+    shops = [(v["name"], v["url"]) for v in near if v["url"]]
+    shops += [(UK_SHOP, UK_BUYS) for v in near if v["name"] == UK_SHOP]
+    name, store_url = shops[0] if shops else ("", "")
+    d["links"] = [(f"Open at {name}", store_url)] if store_url else []
+    if d["url"] and d["url"] != store_url:
+        d["links"].append((OWN_PAGE, d["url"]))
+    # Where there is room for one: the shop's page for this buy, else the buy's own, else any.
+    d["link"] = (shops[0][1] if shops and store_url != UK_BUYS else "") or d["url"] or store_url
     d["shops"] = ", ".join(v["name"] for v in vendors[:3])
     d["mine"] = d["vote"] == "good" or (d["liked"] >= 2 and d["vote"] != "bad")
     return d
@@ -265,7 +318,7 @@ def said(db: DB) -> dict:
     """What he has said about past buys, for the model to rank the next ones against. The
     names are the tracker's text, so they go in the prompt's data, never among his notes."""
     out = {}
-    for label, value in (("he_wanted", "good"), ("he_turned_down", "bad")):
+    for label, value in (("you_wanted", "good"), ("you_turned_down", "bad")):
         rows = db.all("SELECT name FROM buys WHERE vote = ? ORDER BY id DESC LIMIT 40", value)
         if rows:
             out[label] = [r["name"] for r in rows]

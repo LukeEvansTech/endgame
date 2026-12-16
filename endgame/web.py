@@ -160,9 +160,11 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         found = [db.one(sql, k, today().isoformat()) for k in keys]
         return [
             {
+                # The shop is the extra link; one that is also the buy's own page is the only one.
+                "links": [{"label": w, "url": u} for w, u in b["links"] if w != groupbuys.OWN_PAGE],
                 "key": b["id"],
                 "name": b["name"],
-                "url": b["link"],
+                "url": dict(b["links"]).get(groupbuys.OWN_PAGE, ""),
                 "photo": f"/img/{b['photo']}" if b["photo"] else "",
                 "facts": " · ".join(x for x in (b["when"], b["shops"], b["reason"]) if x),
                 "rating": b["vote"] or "",
@@ -180,7 +182,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         rate=lambda key, rating, seen: groupbuys.rate(db, int(key), rating, seen),
         context=lambda _request: base("buys"),
     )
-    mail.open_page(app, tpl)
+    # 0.5.0 is the first phone build that opens a mail's link; an older one gets the page.
+    mail.open_page(app, tpl, db=db, since="0.5.0")
 
     @app.get("/collection", response_class=HTMLResponse)
     def shelf(request: Request, show: str = "", category: str = "", vendor: str = "", q: str = ""):

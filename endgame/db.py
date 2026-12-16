@@ -9,6 +9,8 @@ from pathlib import Path
 from fieldkit import llm_cache, runs, seen
 from fieldkit.db import DB, add_column
 
+from .judge import to_you
+
 SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + """
 CREATE TABLE IF NOT EXISTS listings (
     id INTEGER PRIMARY KEY,
@@ -109,6 +111,14 @@ def migrate(c: sqlite3.Connection) -> None:
         "UPDATE buys SET vote_rev = CAST(strftime('%s', 'now') AS INTEGER),"
         " vote = CASE want WHEN 1 THEN 'good' WHEN -1 THEN 'bad' END WHERE vote_rev = 0"
     )
+    # Reasons stored before judge.to_you checked them.
+    for table in ("buys", "listings"):
+        for row_id, reason in c.execute(f"SELECT id, reason FROM {table}").fetchall():  # nosec B608
+            if to_you(reason) != reason:
+                c.execute(
+                    f"UPDATE {table} SET reason = ? WHERE id = ?",  # nosec B608
+                    (to_you(reason), row_id),
+                )
 
 
 def open_db(path: Path) -> DB:
