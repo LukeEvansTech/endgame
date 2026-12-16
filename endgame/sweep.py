@@ -30,7 +30,6 @@ ENV = Environment(
 )
 MAX_PICKS, MAX_REST = 20, 40
 HEARTBEAT = "heartbeat_week"
-FAILING = "failing_sources"  # the names an alert has said are failing
 LIKES = "likes"  # {"notes": str, "never": [words]}, edited on the Likes page
 
 
@@ -291,39 +290,6 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     return result
 
 
-def alert_failing(db: DB, s: Settings, run_id: int, notify_on: bool) -> None:
-    """One alert naming the sources that began to fail, not one a sweep while they stay down. One
-    that recovers can alert again, whether or not that sweep was a quiet one."""
-    down = {
-        r["name"]: r["error"]
-        for r in db.all(
-            "SELECT name, error FROM run_sources"
-            " WHERE run_id = ? AND error IS NOT NULL ORDER BY name",
-            run_id,
-        )
-    }
-    told = [n for n in db.get(FAILING, []) if n in down]
-    new = [n for n in down if n not in told]
-    if new and notify_on:
-        sent = notify.send(
-            s.common.apprise_urls,
-            (
-                f"Problem: {new[0]} is failing"
-                if len(new) == 1
-                else f"Problem: {len(new)} sources are failing"
-            ),
-            down[new[0]] if len(new) == 1 else ", ".join(new),
-            s.common.link("/runs"),
-            "Open the runs",
-            db=db,
-            common=s.common,
-        )
-        log.info("failing sources alert: %s", sent)
-        if sent == "sent":
-            told += new
-    db.put(FAILING, told)
-
-
 def heartbeat(db: DB, s: Settings) -> str:
     """On a Monday with nothing to show, one short mail a week says the watch still runs."""
     day = dt.datetime.now(ZoneInfo(s.common.timezone))
@@ -371,9 +337,6 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         if not sample and read_buys(db, s, run_id, s.judge_cap - len(picks) - len(rest)):
             today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
             new_buys, closing = groupbuys.due(db, today, s.regions)
-        # a sample does not read every source
-        if not sample:
-            alert_failing(db, s, run_id, notify_on)
         call = bool(new_buys) or groupbuys.uncalled(closing)
         # One mail carries only so many; the others are on the New page, and are not marked
         # as mailed.
@@ -396,8 +359,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
                 break
             if result in ("sent", "nothing new") or not seen.baselined(db, name):
                 seen.commit(db, name, keys)
-        # No common=: alert_failing has already named the sources that failed.
-        runs.finish(db, run_id, alerts=result)
+        runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None)
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.exception("sweep crashed")
         if notify_on:
