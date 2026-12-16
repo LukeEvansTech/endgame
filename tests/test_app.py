@@ -129,38 +129,41 @@ def test_a_failed_source_is_not_a_success_and_retires_nothing(env):
     assert db.one("SELECT COUNT(*) n FROM listings")["n"] == 2
 
 
-def test_a_source_that_starts_to_fail_is_one_alert_until_it_recovers(env, monkeypatch):
+def test_a_source_that_fails_for_three_days_is_one_quiet_alert(env, monkeypatch):
     s, db, state = env
-    alerts, answer = [], {"is": "sent"}
-    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: alerts.append(a[1:4]) or answer["is"])
+    alerts = []
+
+    def took(*a):
+        alerts.append((a[1], a[5]))
+        return "sent", True
+
+    monkeypatch.setattr(sweep.notify, "_send", took)
+    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: took(*a)[0])
+
+    def next_day(**how):
+        # midday, so a change of the clocks never puts two of them on one date
+        db.run("UPDATE runs SET started = datetime(date(started, '-1 day'), '+12 hours')")
+        sweep.run(db, s, **how)
+
     state["buys"] = [buy("old", "GMK Old", 30)]
     sweep.run(db, s)
-    assert not alerts
     state["shop"] = None
-    sweep.run(db, s, notify_on=False)
+    next_day()
+    next_day()
+    sweep.run(db, s)  # a second sweep on a day is not another day
     assert not alerts
-    answer["is"] = "failed: push"
-    sweep.run(db, s)
-    answer["is"] = "sent"
-    sweep.run(db, s)  # the failed alert is sent again, then no more
-    sweep.run(db, s)
-    said = ("Problem: Shop is failing", "TimeoutError", s.common.link("/runs"))
-    assert alerts == [said, said]
+    next_day(notify_on=False)  # quiet when asked to be
+    assert not alerts
     state["buys"] += [buy("new", "GMK Fresh", 25)]  # a mail goes, and says nothing of the failure
-    sweep.run(db, s)
+    next_day()
+    next_day()
+    assert alerts == [("Problem: Shop has failed for 4 days", sweep.notify.QUIET)]
     assert "GMK Fresh" in state["html"]
-    assert not re.search("failing|timeout", state["html"] + state["text"], re.I)
-    state["buys"] = None  # a second one joins: only it is named
-    sweep.run(db, s)
-    assert alerts[2][0] == "Problem: KeycapLendar is failing"
-    state["shop"], state["buys"] = [item("1")], []
-    sweep.run(db, s, notify_on=False)  # a quiet sweep still sees them recover
-    state["shop"], state["buys"] = [], None  # an empty read is a failed one
-    sweep.run(db, s)
-    assert len(alerts) == 4 and alerts[3][:2] == (
-        "Problem: 2 sources are failing",
-        "KeycapLendar, Shop",
-    )
+    assert not re.search("fail|timeout", state["html"] + state["text"], re.I)
+    state["buys"] = None  # now nothing is read at all
+    next_day()
+    next_day()
+    assert alerts[1:] == [("Problem: the sweep failed", sweep.notify.QUIET)]
 
 
 def test_a_never_word_hides_a_listing_and_a_sample_marks_nothing(env):

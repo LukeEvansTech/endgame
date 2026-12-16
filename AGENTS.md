@@ -48,7 +48,7 @@ holds what the code does not say.
   handshake and still names the app in its User-Agent. Luke has also allowed a rendered browser,
   proxy rotation and captcha solving (2026-12-13) for a source that this does not open: use the
   lightest one that works. A source that is still blocked is recorded as failed, shown on
-  the Runs page and alerted once, until it reads again.
+  the Runs page and, after three days, alerted once until it reads again. The alert is fieldkit's.
 - **A verdict on a buy has one write**, `groupbuys.rate`, which is fieldkit's `verdict.put` on the
   `buys` table (`vote`, `vote_rev`, `voted`): the page's buttons, the rate page its mail opens and a
   Never word all go through it. A link sets, never toggles; its Undo puts back what that press
