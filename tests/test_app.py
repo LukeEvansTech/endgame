@@ -146,10 +146,10 @@ def test_a_source_that_starts_to_fail_is_one_alert_until_it_recovers(env, monkey
     sweep.run(db, s)
     said = ("Problem: Shop is failing", "TimeoutError", s.common.link("/runs"))
     assert alerts == [said, said]
-    state["buys"] += [buy("new", "GMK Fresh", 25)]  # a mail goes: it names only what is failing
+    state["buys"] += [buy("new", "GMK Fresh", 25)]  # a mail goes, and says nothing of the failure
     sweep.run(db, s)
-    assert "Failing: Shop. The Runs" in state["text"]
-    assert "Failing: Shop. The Runs" in state["html"] and "KeycapLendar" not in state["html"]
+    assert "GMK Fresh" in state["html"]
+    assert not re.search("failing|timeout", state["html"] + state["text"], re.I)
     state["buys"] = None  # a second one joins: only it is named
     sweep.run(db, s)
     assert alerts[2][0] == "Problem: KeycapLendar is failing"
