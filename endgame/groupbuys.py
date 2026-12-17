@@ -119,18 +119,23 @@ def read(today: str) -> list[dict]:
     found: dict[str, dict] = {}
     walks = (("gbEnd", lambda end: end != ""), ("gbEnd%20desc", lambda end: end < today))
     for order, past in walks:
-        token = ""
+        cursor = collect.Cursor()
         for _ in range(PAGES):
+            token = "&pageToken=" + quote(cursor.current, safe="") if cursor.current else ""
             data = json.loads(collect.http_get(LIST + order + token))
-            if token and isinstance(data, dict):
-                data.setdefault("documents", [])  # a last page can be empty
-            for buy in parse(data, today):
-                found.setdefault(buy["key"], buy)
-            docs, more = data["documents"], data.get("nextPageToken")
+            if cursor.current and data == {}:
+                data = {"documents": []}  # the final Firestore page may be empty
+            buys = parse(data, today)
+            docs = data["documents"]
             end = docs[-1].get("fields", {}).get("gbEnd", {"stringValue": ""}) if docs else {}
-            if not docs or not more or past(str(_plain(end) or "")):
+            # Once past the date boundary this walk is complete, regardless of the next token.
+            more = not (docs and past(str(_plain(end) or ""))) and cursor.advance(
+                data.get("nextPageToken"), count=len(docs)
+            )
+            for buy in buys:
+                found.setdefault(buy["key"], buy)
+            if not more:
                 break
-            token = "&pageToken=" + quote(str(more))
         else:
             raise ValueError("the list did not end")  # not the whole of it: a failed read
     if not any(b["live"] for b in found.values()):
