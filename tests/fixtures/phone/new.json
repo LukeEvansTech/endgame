@@ -46,6 +46,10 @@
       ]
     }
   ],
+  "missing": {
+    "title": "This listing is no longer here",
+    "text": "New shows the last 30 days. The shop may also have removed the listing."
+  },
   "note": "No new listings to show yet. A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new.",
   "empty": {
     "title": "Nothing new yet",

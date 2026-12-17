@@ -688,10 +688,12 @@ def test_the_mails_button_opens_the_buys_it_lists_to_rate(env):
     link = button(state).removeprefix(BASE)
     page = client.get(link).text
     assert "GMK Fresh" in page and "KAT Later" in page and "GMK Old" not in page
-    assert client.get(link, headers=IPHONE).status_code == 200  # no phone on record: the page
-    phone_calls(client, "0.5.0")
-    there = client.get(link, headers=IPHONE).headers["location"]
-    assert there.startswith("endgame://rate?k=")
+    for version in (None, "0.4.0", "0.5.0"):
+        if version:
+            phone_calls(client, version)
+        mobile = client.get(link, headers=IPHONE)
+        assert mobile.status_code == 200 and "GMK Fresh" in mobile.text
+        there = html.unescape(re.search(r'href="(endgame://rate[?]k=[^"]+)"', mobile.text)[1])
     signed = dict(parse_qsl(urlsplit(there).query))
     sheet = client.get("/api/v1/rate", params=signed).json()
     assert [i["name"] for i in sheet["items"]] == ["GMK Fresh", "KAT Later"]
@@ -711,12 +713,13 @@ def test_the_button_of_a_mail_with_no_buys_opens_new(env):
     client = TestClient(create_app(s, db), base_url=BASE, follow_redirects=False)
     link = button(state).removeprefix(BASE)
     assert client.get(link).headers["location"] == "/new"
-    # With no phone on record, or one too old to open the link, it is the page.
-    assert client.get(link, headers=IPHONE).headers["location"] == "/new"
-    phone_calls(client, "0.4.0")
-    assert client.get(link, headers=IPHONE).headers["location"] == "/new"
-    phone_calls(client, "0.5.0")
-    assert client.get(link, headers=IPHONE).headers["location"] == "endgame://open?path=new"
+    # This device may not have the app even if another one does.
+    for version in (None, "0.4.0", "0.5.0"):
+        if version:
+            phone_calls(client, version)
+        page = client.get(link, headers=IPHONE).headers["location"]
+        assert page == "/new?fk_open=new"
+        assert 'href="endgame://open?path=new"' in client.get(page).text
 
 
 def test_a_buy_links_to_the_uk_shop_and_to_its_own_page(env):

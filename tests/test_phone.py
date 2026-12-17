@@ -146,6 +146,8 @@ def test_new_shows_judged_listings_and_only_web_links(phone):
             assert item.pop("first_seen").endswith("Z")
             item["first_seen"] = SEEN
     same("new", new)
+    assert new["missing"]["title"] == "This listing is no longer here"
+    assert "30 days" in new["missing"]["text"]
     picks, other = new["groups"]
     assert [i["name"] for i in picks["items"]] == ["GMK Invented R2"]
     assert {i["name"]: i["url"] for i in other["items"]} == {
@@ -157,6 +159,7 @@ def test_new_shows_judged_listings_and_only_web_links(phone):
     assert other["items"][0]["caption"] == "Sample Keys"
     db.run("DELETE FROM listings")
     nothing = client.get("/api/v1/new").json()
+    assert nothing["missing"] == new["missing"]
     assert "baseline" in nothing["note"] and nothing["empty"]["text"] == nothing["note"]
     db.run("DELETE FROM collection")
     assert client.get("/api/v1/shelf").json()["empty"]["title"] == "No collection yet"

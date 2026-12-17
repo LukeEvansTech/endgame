@@ -30,8 +30,8 @@ holds what the code does not say.
 - **A quiet week still gets one mail**, so silence is never mistaken for a broken watch.
   `sweep --sample N` ranks the first N listings of each shop as a preview: no mail, nothing
   marked seen.
-- **A tapped alert opens the phone's New tab**, not one listing: the phone has no screen for a
-  single listing, its tile opens the shop.
+- **A tapped listing alert opens New** with the named listing in focus. The phone shows
+  the missing-listing wording when the ID has left the current month of results.
 
 ## Review rules
 
