@@ -227,6 +227,10 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         }
         return {
             "groups": [{"key": k, "word": w, "items": parts[k]} for k, w in NEW_GROUPS.items()],
+            "missing": empty(
+                "This listing is no longer here",
+                "New shows the last 30 days. The shop may also have removed the listing.",
+            ),
             # What to say when both parts are empty.
             "note": NO_LISTINGS if s.watch_on else WATCH_OFF,
             "empty": empty("Nothing new yet", NO_LISTINGS if s.watch_on else WATCH_OFF),
