@@ -1,6 +1,15 @@
 {% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}
 {% block title %}Likes{% endblock %}
 {% block main %}
+{% if draft is not none %}
+<section class="panel pad stack">
+  {{ fkp.page_head("Your unsaved edits", sub="Copy the changes you want into the current Likes below, then save.") }}
+  {% for label, value in draft %}
+    {{ fkp.textarea("draft-" ~ loop.index, label, value, 2, readonly=true) }}
+  {% endfor %}
+</section>
+{{ fkp.page_head("Current Likes") }}
+{% endif %}
 <form class="stack" method="post" action="/likes">
   <input type="hidden" name="was" value="{{ was }}">
   {{ fkp.page_head("Notes for the judge") }}

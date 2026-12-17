@@ -17,12 +17,9 @@
   {{ fkp.buttons("/collection" if f.show or f.category or f.vendor or f.q else "") }}
 </form>
 {% if items %}
-<ul class="grid grid-big">{% for i in items %}{{ piece(i) }}{% endfor %}</ul>
+<ul class="grid grid-big">{% for i in items %}{{ piece(i, f) }}{% endfor %}</ul>
 {% else %}
 <div class="panel">{{ fkp.empty("Nothing matches these filters", "", "Clear them", "/collection") }}</div>
 {% endif %}
-<script>
-  for (const s of document.querySelectorAll('.filters select')) s.addEventListener('change', () => s.form.submit());
-</script>
 {% endif %}
 {% endblock %}

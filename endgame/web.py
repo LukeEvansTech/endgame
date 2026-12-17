@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import threading
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
@@ -19,6 +20,7 @@ from . import collection, groupbuys, phone, sweep
 from .config import Settings
 from .db import open_db
 
+SHELF_FILTERS = ("show", "category", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
 PHOTO_UPLOAD = 25_000_000
@@ -37,6 +39,12 @@ TABS = [
 ]
 
 
+def piece_path(request: Request) -> str:
+    """An item link keeps only its list filters, never a caller-supplied destination."""
+    key = quote(request.path_params["item_id"], safe="")
+    return pages.href(f"/item/{key}", pages.list_filters(request, SHELF_FILTERS))
+
+
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
     db = opened or open_db(s.common.db_path)
     # Every write is taken only from the app's own pages; the guard lets reads through.
@@ -51,7 +59,20 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     tpl = Jinja2Templates(directory=HERE / "templates")
     tpl.env.filters.update(gbp=phone.gbp)
     pages.register(tpl.env, "endgame", TABS, tz=s.common.timezone)
-    pages.errors(app, tpl, version=s.common.version)
+    pages.errors(
+        app,
+        tpl,
+        version=s.common.version,
+        forms={
+            "/import": ("Back to Runs", "/runs"),
+            "/item/{item_id}/photo": lambda req: (
+                "Choose another photo",
+                piece_path(req) + "#photo",
+            ),
+            "/likes": ("Back to Likes", "/likes"),
+            "/buy/{buy_id}/want": ("Open Group buys", "/"),
+        },
+    )
 
     off = ("", "The watch for new listings is off")
 
@@ -82,8 +103,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             "counts": {"orders": len(collection.find(db, show="open")) or None},
         }
 
-    def page(request: Request, name: str, nav: str, **ctx):
-        return tpl.TemplateResponse(request, name, base(nav) | ctx)
+    def page(request: Request, name: str, nav: str, *, status_code: int = 200, **ctx):
+        return tpl.TemplateResponse(request, name, base(nav) | ctx, status_code=status_code)
 
     def today() -> dt.date:
         return dt.datetime.now(ZoneInfo(s.common.timezone)).date()
@@ -260,6 +281,9 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     @app.get("/likes", response_class=HTMLResponse)
     def likes_page(request: Request, saved: str = ""):
+        return show_likes(request, saved)
+
+    def show_likes(request: Request, saved="", draft=None):
         stored = db.get(sweep.LIKES, {})  # one read: the form and its version must agree
         return page(
             request,
@@ -267,21 +291,40 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             "likes",
             p=sweep.likes_from(stored),
             was=sweep.likes_version(stored),
-            notices=[("ok", SAVED)] if saved else [],
+            notices=(
+                [("bad", "Your edits were not saved because Likes changed elsewhere.")]
+                if draft is not None
+                else ([("ok", SAVED)] if saved else [])
+            ),
+            status_code=409 if draft is not None else 200,
+            draft=draft,
         )
 
     @app.post("/likes")
-    def likes_save(was: str = Form(...), notes: str = Form(""), never: str = Form("")):
+    def likes_save(
+        request: Request, was: str = Form(...), notes: str = Form(""), never: str = Form("")
+    ):
         if not sweep.save_likes(db, was, notes, never):
+            if pages.browser_form(request):
+                return show_likes(request, draft=[("Notes", notes), ("Never", never)])
             raise HTTPException(409, "the likes changed since this page was opened; reload it")
         return RedirectResponse("/likes?saved=1", status_code=303)
 
     @app.get("/item/{item_id}", response_class=HTMLResponse)
     def item(request: Request, item_id: str):
-        found = [i for i in collection.find(db) if i["id"] == item_id]
+        filters = pages.list_filters(request, SHELF_FILTERS)
+        back = pages.href("/collection", filters)
+        found = next((i for i in collection.find(db) if i["id"] == item_id), None)
         if not found:
-            raise pages.not_found("Piece not found", "Open the Collection", "/collection")
-        return page(request, "item.html", "shelf", i=found[0])
+            raise pages.not_found("Piece not found", "Open the Collection", back)
+        return page(
+            request,
+            "item.html",
+            "shelf",
+            i=found,
+            back=back + "#piece-" + quote(item_id, safe=""),
+            upload=pages.href(f"/item/{quote(item_id, safe='')}/photo", filters),
+        )
 
     def fetch_photos():
         """Fetch the photos still owed, one at a time: a load of links returns at once."""
@@ -298,8 +341,15 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                     )
 
     @app.post("/item/{item_id}/photo")
-    async def item_photo(item_id: str, file: UploadFile | None = None):
-        if file is None or db.one("SELECT 1 FROM collection WHERE id = ?", item_id) is None:
+    async def item_photo(request: Request, item_id: str, file: UploadFile | None = None):
+        if db.one("SELECT 1 FROM collection WHERE id = ?", item_id) is None:
+            if pages.browser_form(request):
+                back = pages.href("/collection", pages.list_filters(request, SHELF_FILTERS))
+                raise pages.not_found("Piece not found", "Open the Collection", back)
+            raise HTTPException(404)
+        if file is None:
+            if pages.browser_form(request):
+                raise HTTPException(400, "no file")
             raise HTTPException(404)
         raw = await file.read(PHOTO_UPLOAD + 1)
         if len(raw) > PHOTO_UPLOAD:
@@ -308,7 +358,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             collection.set_photo(db, item_id, images.store(raw, s.img_dir, 1600))
         except ValueError as e:
             raise HTTPException(400, "not an image") from e
-        return RedirectResponse(f"/item/{item_id}", status_code=303)
+        return RedirectResponse(piece_path(request), status_code=303)
 
     def runs_context(_request: Request) -> dict:
         return base("runs") | {
