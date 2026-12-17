@@ -89,11 +89,22 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         return dt.datetime.now(ZoneInfo(s.common.timezone)).date()
 
     @app.get("/", response_class=HTMLResponse)
-    def buys(request: Request, show: str = ""):
+    def buys(request: Request, show: str = "", conflict: int = 0):
         """Group buys, the soonest deadline first."""
         shows = {"": "Open now", "mine": "For you", "coming": "Coming up"}
         if show not in shows:
             raise pages.not_found("No such list of group buys", "Open Group buys", "/")
+        notices = []
+        if 0 < conflict < 2**63:
+            current = db.one("SELECT name, vote FROM buys WHERE id = ?", conflict)
+            if current:
+                choice = (current["vote"] or "no rating").capitalize()
+                notices.append(
+                    (
+                        "bad",
+                        f"Your change was not saved. {current['name']} now shows {choice}. Review the refreshed list before rating again.",
+                    )
+                )
         return page(
             request,
             "buys.html",
@@ -101,19 +112,28 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             buys=groupbuys.find(db, today(), s.regions, show),
             show=show,
             shows=shows,
+            notices=notices,
         )
 
     @app.post("/buy/{buy_id}/want")
-    def buy_want(buy_id: int, rating: str = Form(""), value: str = Form(""), back: str = Form("")):
+    def buy_want(
+        buy_id: int,
+        rating: str = Form(""),
+        value: str = Form(""),
+        back: str = Form(""),
+        version: int = Form(-1),
+    ):
         if value:  # a page opened before the shared store posts value=1, 0 or -1
             rating = {"1": "good", "-1": "bad", "0": "clear"}.get(value, "")
-        # a pressed button posts "clear"; a post that names no verdict changes nothing
-        if rating not in ("clear", "good", "bad") or not groupbuys.rate(
-            db, buy_id, rating.replace("clear", "")
-        ):
-            raise pages.not_found("Group buy not found", "Open Group buys", "/")
         show = back if back in ("mine", "coming") else ""
-        return RedirectResponse(f"/?show={show}#buy-{buy_id}" if show else f"/#buy-{buy_id}", 303)
+        if rating in ("clear", "good", "bad"):
+            try:
+                # Versions are non-negative. An old, unversioned form can only reload the list.
+                if groupbuys.rate(db, buy_id, "" if rating == "clear" else rating, seen=version):
+                    return RedirectResponse(pages.href("/", show=show) + f"#buy-{buy_id}", 303)
+            except verdict.Stale:
+                return RedirectResponse(pages.href("/", show=show, conflict=buy_id), 303)
+        raise pages.not_found("Group buy not found", "Open Group buys", "/")
 
     def mail_want(fields: dict[str, str], undo: bool = False):
         """A Good or Bad pressed in a mail already sent, set through the page's own write. Undo puts back

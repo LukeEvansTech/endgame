@@ -560,6 +560,35 @@ def test_the_list_is_parsed_to_open_and_coming_buys_with_web_links_only():
         raise AssertionError(bad)
 
 
+def test_newer_rating_survives_old_tabs_and_unversioned_pages(env):
+    s, db, _ = env
+    groupbuys.store(db, [buy("late", "GMK Late", 20)], TODAY.isoformat())
+    key, version = db.one("SELECT id, vote_rev FROM buys")
+    path = f"/buy/{key}/want"
+    client = TestClient(create_app(s, db), base_url=BASE)
+    assert f'name="version" value="{version}"' in client.get("/").text
+    client.post(path, data={"rating": "good", "version": version})
+    assert f'name="version" value="{version + 1}"' in client.get("/?show=mine").text
+    client.post(path, data={"rating": "bad", "version": version + 1})
+    for old in [{"rating": r, "version": version + 1} for r in ("clear", "good", "bad")] + [
+        {"rating": "good"}
+    ]:
+        conflict = client.post(path, data=old | {"back": "mine"})
+        assert conflict.history[0].status_code == 303
+        assert conflict.url.params["show"] == "mine"
+        assert "Your change was not saved. GMK Late now shows Bad" in conflict.text
+        assert "No group buys here" in conflict.text  # Bad has left For you.
+        assert tuple(db.one("SELECT vote, vote_rev FROM buys")) == ("bad", version + 2)
+    assert f'name="version" value="{version + 2}"' in client.get("/").text
+    clear = client.post(
+        path,
+        data={"rating": "clear", "version": version + 2, "back": "//elsewhere.test"},
+        follow_redirects=False,
+    )
+    assert clear.headers["location"] == f"/#buy-{key}"
+    assert tuple(db.one("SELECT vote, vote_rev FROM buys")) == (None, version + 3)
+
+
 def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env):
     s, db, state = env
     state["buys"] = [buy("late", "GMK Late", 20), buy("soon", "GMK Soon", 2)]
@@ -579,8 +608,11 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     assert home.index("GMK Late") < home.index("KAT No End") and "KAT No End" not in coming
     assert "no end date yet" in home
     assert "GMK" not in client.get("/?show=mine").text
-    late = db.one("SELECT id FROM buys WHERE key = 'late'")["id"]
-    assert client.post(f"/buy/{late}/want", data={"rating": "good"}).status_code == 200
+    late, version = db.one("SELECT id, vote_rev FROM buys WHERE key = 'late'")
+    assert (
+        client.post(f"/buy/{late}/want", data={"rating": "good", "version": version}).status_code
+        == 200
+    )
     mine = client.get("/?show=mine").text
     assert "GMK Late" in mine
     # The Good buy's button stands pressed and, with no value, would clear it; Bad would set.
@@ -589,10 +621,16 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     assert client.post(f"/buy/{late}/want", data={"rating": "five"}).status_code == 404
     assert client.post(f"/buy/{late}/want", data={"back": "mine"}).status_code == 404
     assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] == "good"  # no verdict named
-    assert client.post(f"/buy/{late}/want", data={"rating": "clear"}).status_code == 200
+    assert (
+        client.post(
+            f"/buy/{late}/want", data={"rating": "clear", "version": version + 1}
+        ).status_code
+        == 200
+    )
     assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] is None
-    client.post(f"/buy/{late}/want", data={"value": "1"})  # a page opened before the change
-    assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] == "good"
+    old = client.post(f"/buy/{late}/want", data={"value": "1"})  # no revision on an old page
+    assert "GMK Late now shows No rating" in old.text
+    assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] is None
     assert client.post(f"/buy/{late}/want", data={"value": "5"}).status_code == 404
     assert client.post("/buy/999/want", data={"rating": "good"}).status_code == 404
     assert client.get("/?show=nope").status_code == 404
