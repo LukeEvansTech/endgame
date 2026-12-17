@@ -20,6 +20,7 @@
       {% endfor %}
     </div>
     <form class="rating" method="post" action="/buy/{{ b.id }}/want">
+      <input type="hidden" name="version" value="{{ b.vote_rev }}">
       <input type="hidden" name="back" value="{{ show }}">
       <div class="acts wrap">
         {{ fkp.button(fk.verdict.good, "ok", name="rating", value="clear" if b.vote == "good" else "good", pressed=b.vote == "good") }}
