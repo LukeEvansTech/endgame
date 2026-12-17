@@ -579,7 +579,9 @@ def test_newer_rating_survives_old_tabs_and_unversioned_pages(env):
         assert "Your change was not saved. GMK Late now shows Bad" in conflict.text
         assert "No group buys here" in conflict.text  # Bad has left For you.
         assert tuple(db.one("SELECT vote, vote_rev FROM buys")) == ("bad", version + 2)
-    assert f'name="version" value="{version + 2}"' in client.get("/").text
+    visible = client.post(path, data={"rating": "clear", "version": version})
+    assert "GMK Late now shows Bad" in visible.text and 'aria-pressed="true">Bad<' in visible.text
+    assert f'name="version" value="{version + 2}"' in visible.text
     clear = client.post(
         path,
         data={"rating": "clear", "version": version + 2, "back": "//elsewhere.test"},

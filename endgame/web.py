@@ -94,9 +94,13 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         shows = {"": "Open now", "mine": "For you", "coming": "Coming up"}
         if show not in shows:
             raise pages.not_found("No such list of group buys", "Open Group buys", "/")
+        rows = groupbuys.find(db, today(), s.regions, show)
         notices = []
         if 0 < conflict < 2**63:
-            current = db.one("SELECT name, vote FROM buys WHERE id = ?", conflict)
+            # A Bad vote may have removed the buy from For you. Prefer the displayed snapshot.
+            current = next((r for r in rows if r["id"] == conflict), None) or db.one(
+                "SELECT name, vote FROM buys WHERE id = ?", conflict
+            )
             if current:
                 choice = (current["vote"] or "no rating").capitalize()
                 notices.append(
@@ -109,7 +113,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             request,
             "buys.html",
             "buys",
-            buys=groupbuys.find(db, today(), s.regions, show),
+            buys=rows,
             show=show,
             shows=shows,
             notices=notices,
