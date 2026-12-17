@@ -609,29 +609,22 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     assert "no end date yet" in home
     assert "GMK" not in client.get("/?show=mine").text
     late, version = db.one("SELECT id, vote_rev FROM buys WHERE key = 'late'")
-    assert (
-        client.post(f"/buy/{late}/want", data={"rating": "good", "version": version}).status_code
-        == 200
-    )
+    path = f"/buy/{late}/want"
+    assert client.post(path, data={"rating": "good", "version": version}).status_code == 200
     mine = client.get("/?show=mine").text
     assert "GMK Late" in mine
     # The Good buy's button stands pressed and, with no value, would clear it; Bad would set.
     assert 'name="rating" value="clear" aria-pressed="true">Good<' in mine
     assert 'name="rating" value="bad" aria-pressed="false">Bad<' in mine
-    assert client.post(f"/buy/{late}/want", data={"rating": "five"}).status_code == 404
-    assert client.post(f"/buy/{late}/want", data={"back": "mine"}).status_code == 404
+    assert client.post(path, data={"rating": "five"}).status_code == 404
+    assert client.post(path, data={"back": "mine"}).status_code == 404
     assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] == "good"  # no verdict named
-    assert (
-        client.post(
-            f"/buy/{late}/want", data={"rating": "clear", "version": version + 1}
-        ).status_code
-        == 200
-    )
+    assert client.post(path, data={"rating": "clear", "version": version + 1}).status_code == 200
     assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] is None
-    old = client.post(f"/buy/{late}/want", data={"value": "1"})  # no revision on an old page
+    old = client.post(path, data={"value": "1"})  # no revision on an old page
     assert "GMK Late now shows No rating" in old.text
     assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] is None
-    assert client.post(f"/buy/{late}/want", data={"value": "5"}).status_code == 404
+    assert client.post(path, data={"value": "5"}).status_code == 404
     assert client.post("/buy/999/want", data={"rating": "good"}).status_code == 404
     assert client.get("/?show=nope").status_code == 404
     # A closed buy leaves the pages; a failed read changes nothing.
