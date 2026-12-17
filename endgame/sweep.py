@@ -228,7 +228,9 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
             photos.add(r["photo"], mail.thumb(s.img_dir / r["photo"], side))
     notes = [f"{more} more new on the New page."] if more else []
     notes += [f"{more_buys} more new group buys on the home page."] if more_buys else []
-    html = ENV.get_template("mail.html").render(
+    html = mail.render(
+        ENV.get_template("mail.html"),
+        count=len(picks) + len(rest) + len(new_buys) + len(closing),
         picks=picks,
         rest=rest,
         grid=[
