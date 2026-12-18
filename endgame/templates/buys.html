@@ -1,11 +1,23 @@
 {% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}
 {% block title %}Group buys{% endblock %}
 {% block main %}
-{{ fkp.filter_links("/", {"show": show}, "show", [("mine", "For you"), ("coming", "Coming up")], show, blank="Open now", label="Show") }}
+{% set query = {"show": show, "kind": kind} %}
+{{ fkp.filter_links("/", query, "show", (shows.items() | list)[1:], show, blank="Open now", label="Show") }}
+{{ fkp.filter_links("/", query, "kind", (kinds.items() | list)[1:], kind, label="Type") }}
 {% if not buys %}
-<div class="panel">{{ fkp.empty("No group buys here", "No open group buy is for you yet. Rate one Good, or wait for the model to pick one." if show == "mine" else ("No group buy is announced that has not opened yet." if show == "coming" else "No group buy is open, or the list has not been read yet. It is read with each sweep.")) }}</div>
+  {% if kind or show in ("interest", "closing") %}
+    {% set message = "No matches for these filters. Try All or check back after the next sweep." %}
+  {% elif show == "mine" %}
+    {% set message = "No group buy is for you yet. Rate one Good, or wait for the model to pick one." %}
+  {% elif show == "coming" %}
+    {% set message = "No upcoming group buys have been announced." %}
+  {% else %}
+    {% set message = "No group buys are open yet. The calendar updates with each sweep." %}
+  {% endif %}
+  <div class="panel">{{ fkp.empty("No group buys here", message) }}</div>
 {% else %}
-{{ fkp.page_head("Group buys", buys | length, "group buy", sub="Soonest deadline first") }}
+{% set subtitle = {"coming": "Earliest launch first", "interest": "Dates not yet confirmed", "closing": "Closing in the next seven days"} %}
+{{ fkp.page_head(shows[show] if show else "Group buys", buys | length, "interest check" if show == "interest" else "group buy", sub=subtitle.get(show, "Soonest deadline first")) }}
 <ul class="grid grid-big">
   {% for b in buys %}
   <li class="cell" id="buy-{{ b.id }}">
@@ -13,14 +25,17 @@
       <span class="cell-head"><span>{{ b.when }}{% if b.mine %} {{ fkp.badge("For you", "ok") }}{% endif %}</span><span class="num">{{ b.ends or b.launch }}</span></span>
       <a class="ph" href="{{ b.link or '#buy-' ~ b.id }}" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">{% if b.photo %}<img src="/img/{{ b.photo }}" alt="" loading="lazy" decoding="async">{% else %}<span class="no-ph">No photo</span>{% endif %}</a>
       <span class="t"><a href="{{ b.link or '#buy-' ~ b.id }}" rel="noopener noreferrer">{{ b.name }}</a></span>
-      <span class="small">{{ b.designer or 'Designer not known' }}</span>
-      <span class="small">{{ b.shops or 'No shop listed yet' }}</span>
+      <span class="small">{{ "Keyboard" if b.kind == "keyboard" else "Keycaps" }}{% if b.designer %} · {{ b.designer }}{% endif %}</span>
+      {% if b.kind == "keyboard" and b.vendors %}
+      <span class="small">{% for v in b.vendors %}{% if v.url %}<a href="{{ v.url }}" rel="noopener noreferrer">{{ v.name }}</a>{% else %}{{ v.name }}{% endif %}{{ " · " if not loop.last }}{% endfor %}</span>
+      {% elif b.shops %}<span class="small">{{ b.shops }}</span>{% endif %}
       {% if b.reason %}<span class="small">{{ b.reason }}</span>{% endif %}
       {% for label, url in b.links %}<span class="small"><a href="{{ url }}" rel="noopener noreferrer">{{ label }}</a></span>
       {% endfor %}
     </div>
     <form class="rating" method="post" action="/buy/{{ b.id }}/want">
       <input type="hidden" name="version" value="{{ b.vote_rev }}">
+      <input type="hidden" name="kind" value="{{ kind }}">
       <input type="hidden" name="back" value="{{ show }}">
       <div class="acts wrap">
         {{ fkp.button(fk.verdict.good, "ok", name="rating", value="clear" if b.vote == "good" else "good", pressed=b.vote == "good") }}

@@ -1,5 +1,4 @@
-"""Group buys and their deadlines. They are read from KeycapLendar's public keyset list, the
-same one its own page reads: the open ones and the announced ones, a few requests in all.
+"""Group buys and their deadlines from KeycapLendar, keyboard shops and trackers.
 
 A buy is shown from its first read; only the mail holds back. The first read is a baseline,
 so its buys are never announced as new, and a buy is marked announced only after the mail
@@ -10,13 +9,17 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
 from fieldkit import collect, runs, verdict
 from fieldkit.db import DB
 
+from . import boards
+
 SOURCE = "KeycapLendar"
+KEYBOARDS = "alexotos"
+RADAR = "https://www.alexotos.com/group-buy-tracker/"
 LIST = (
     "https://firestore.googleapis.com/v1/projects/keycaplendar/databases/(default)/documents"
     "/keysets?pageSize=300&orderBy="
@@ -143,6 +146,91 @@ def read(today: str) -> list[dict]:
     return list(found.values())
 
 
+def keyboards(today: str) -> list[dict]:
+    """The JSON behind Group Buy Radar. One entry covers all the vendors for a board.
+    The date it was added to the tracker is not its launch date."""
+    page = collect.http_get(RADAR)
+    match = re.search(r"""<script\b[^>]*\bid=["']agb-data["'][^>]*>(.*?)</script>""", page, re.S)
+    if not match:
+        raise ValueError("missing Group Buy Radar data")
+    data = json.loads(match[1])
+    if not _coming(_day(data["updated"]), today):
+        raise ValueError("stale Group Buy Radar data")
+    out = []
+    for item in data["items"]:
+        if item["type"] != "keyboard" or item["kind"] != "gb":
+            continue
+        launch, ends = item.get("start") or "", item.get("end") or ""
+        if (launch and not _day(launch)) or (ends and not _day(ends)):
+            raise ValueError("invalid keyboard dates")
+        if not ends and not _coming(launch or _day(item["added"]), today):
+            continue
+        vendors = [
+            {
+                "name": str(v["n"]),
+                "region": {"UK": UK, "EU": "Europe"}.get(v["r"], str(v["r"])),
+                "url": _web(v.get("u")),
+            }
+            for v in item["vendors"]
+        ]
+        url = next((v["url"] for v in vendors if v["url"]), "")
+        if (
+            not url
+            or not isinstance(item["id"], str)
+            or not item["id"]
+            or not boards.identity(item["name"])
+        ):
+            raise ValueError("incomplete keyboard group buy")
+        out.append(
+            {
+                "key": item["id"],
+                "name": item["name"][:200],
+                "designer": "",
+                "launch": launch,
+                "ends": ends,
+                "url": url,
+                "image": _web(item.get("img")),
+                "vendors": vendors,
+                "notes": str(item.get("price") or "")[:200],
+                "live": not ends or ends >= today,
+            }
+        )
+    if not any(b["live"] for b in out):
+        raise ValueError("no keyboard group buys in the list")
+    return out
+
+
+def trackers(catalogs: dict) -> dict[str, Callable[[str], list[dict]]]:
+    return {SOURCE: read, KEYBOARDS: keyboards, **boards.readers(catalogs)}
+
+
+def combine(db: DB, results: dict[str, list[dict]], today: str) -> set[str]:
+    """Keep a failed source's last complete list for display only. A new source gets
+    its own baseline even when other sources have been running for months."""
+    saved = db.get("keyboard_feeds", {})
+    previous = [
+        dict(r) | {"vendors": json.loads(r["vendors"])}
+        for r in db.all("SELECT key,name,vendors,interest FROM buys WHERE source = ?", KEYBOARDS)
+    ]
+    # A database upgraded from the single keyboard feed may not have a snapshot yet.
+    if previous and KEYBOARDS not in saved and KEYBOARDS not in results:
+        saved[KEYBOARDS] = [
+            dict(r) | {"vendors": json.loads(r["vendors"]), "live": True}
+            for r in db.all("SELECT * FROM buys WHERE source = ? AND gone = 0", KEYBOARDS)
+        ]
+    for source, rows in results.items():
+        first = source not in saved and not (source == KEYBOARDS and previous)
+        saved[source] = [r | {"baseline": first} for r in rows]
+    merged = boards.merge(previous, saved, set(results))
+    # An older forum post can outlive the sale. Do not turn a sold board back
+    # into an interest check or announce the same sale again on its return.
+    sold = {r["key"] for r in previous if not r["interest"]}
+    merged = [r for r in merged if not r.get("interest") or r["key"] not in sold]
+    store(db, merged, today, KEYBOARDS)
+    db.put("keyboard_feeds", saved)
+    return {r["key"] for r in merged if r["fresh"] and r["live"]}
+
+
 def _sells_in(vendor: dict, region: str) -> bool:
     """The tracker gives a shop one region or several, as "Europe, Germany"."""
     return region in re.split(r",\s*", vendor["region"])
@@ -181,45 +269,54 @@ def with_uk(buy: dict, pages: dict[str, str]) -> list[dict]:
     return rest + [{"name": UK_SHOP, "region": UK, "url": page}]
 
 
-def store(db: DB, buys: list[dict], today: str) -> int:
+def store(db: DB, buys: list[dict], today: str, source: str = SOURCE) -> int:
     """Record what the list showed and return how many are live. The first read's buys are a
     baseline: never announced. A closed buy is not added, but one already stored is brought
     up to date, and one the list no longer has is marked gone while it still looks open."""
     stamp = runs.now()
-    pages = in_stock(db)
-    live = [b | {"vendors": with_uk(b, pages)} for b in buys if b["live"]]
-    first = db.one("SELECT 1 FROM buys WHERE source = ? LIMIT 1", SOURCE) is None
+    pages = in_stock(db) if source == SOURCE else {}
+    # Cached reports keep their rows visible but are not a new sighting.
+    live = [b | {"vendors": with_uk(b, pages)} for b in buys if b["live"] and b.get("fresh", True)]
+    first = db.one("SELECT 1 FROM buys WHERE source = ? LIMIT 1", source) is None
     with db.tx() as c:
         c.executemany(
             "INSERT INTO buys (source, key, name, designer, launch, ends, url, image, vendors,"
-            " notes, first_seen, last_seen, announced, vote_rev)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+            " notes, first_seen, last_seen, announced, interest, vote_rev)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
             " CAST(strftime('%s', 'now') AS INTEGER))"
             " ON CONFLICT(source, key) DO UPDATE SET name = excluded.name,"
             " designer = excluded.designer, launch = excluded.launch, ends = excluded.ends,"
             " url = excluded.url, image = excluded.image, vendors = excluded.vendors,"
-            " notes = excluded.notes, last_seen = excluded.last_seen,"
+            " notes = excluded.notes, last_seen = excluded.last_seen, gone = 0,"
+            " interest = excluded.interest,"
+            " announced = CASE WHEN buys.interest AND NOT excluded.interest"
+            " THEN excluded.announced ELSE buys.announced END,"
             # A moved deadline is owed its own reminders.
             " called = CASE WHEN buys.ends = excluded.ends THEN buys.called END",
             [
-                (SOURCE, b["key"], b["name"], b["designer"], b["launch"], b["ends"], b["url"])
+                (source, b["key"], b["name"], b["designer"], b["launch"], b["ends"], b["url"])
                 + (b["image"], json.dumps(b["vendors"]), b["notes"], stamp, stamp)
-                + ("baseline" if first else None,)
+                + ("baseline" if first or b.get("baseline") else None, b.get("interest", False))
                 for b in live
             ],
         )
         c.executemany(
             "UPDATE buys SET launch = ?, ends = ?, last_seen = ? WHERE source = ? AND key = ?",
-            [(b["launch"], b["ends"], stamp, SOURCE, b["key"]) for b in buys if not b["live"]],
+            [
+                (b["launch"], b["ends"], stamp, source, b["key"])
+                for b in buys
+                if not b["live"] and b.get("fresh", True)
+            ],
         )
-        keys = {b["key"] for b in buys}
+        keys = {b["key"] for b in buys if b["live"]}
+        cached = {b["key"] for b in buys if not b.get("fresh", True)}
         looks_open = c.execute(
             "SELECT id, key FROM buys WHERE source = ? AND (ends = '' OR ends >= ?)",
-            (SOURCE, today),
+            (source, today),
         ).fetchall()
         c.executemany(
             "UPDATE buys SET gone = ? WHERE id = ?",
-            [(r["key"] not in keys, r["id"]) for r in looks_open],
+            [(r["key"] not in keys, r["id"]) for r in looks_open if r["key"] not in cached],
         )
     return len(live)
 
@@ -239,7 +336,13 @@ def shape(r: Any, today: dt.date, regions: tuple[str, ...]) -> dict:
     # Only a real day in the future holds a dated buy back: "Q4 2026" says nothing of today.
     waits = bool(DAY.fullmatch(d["launch"])) and d["launch"] > today.isoformat()
     opened = bool(DAY.fullmatch(d["launch"])) and not waits
-    if days is None and opened:
+    undated = d["source"] == KEYBOARDS and not d["launch"] and days is None
+    d["kind"] = "keyboard" if d["source"] == KEYBOARDS else "keycap"
+    if d["interest"]:
+        d["when"] = "Interest check"
+    elif undated:
+        d["when"] = "Open, no end date yet"
+    elif days is None and opened:
         d["when"] = f"Opened {d['launch']}, no end date yet"
     elif days is None:
         d["when"] = f"Opens {d['launch']}" if d["launch"] else "No dates yet"
@@ -248,7 +351,7 @@ def shape(r: Any, today: dt.date, regions: tuple[str, ...]) -> dict:
     else:
         d["when"] = "Ends today" if days == 0 else f"{days} day{'' if days == 1 else 's'} left"
     d["vendors"], d["days"] = vendors, days
-    d["open"] = (days is not None or opened) and not waits
+    d["open"] = (days is not None or opened or undated) and not waits and not d["interest"]
     # Where he orders: a shop in his first region. Never another region's in its place.
     near = [v for v in vendors if regions and _sells_in(v, regions[0])]
     shops = [(v["name"], v["url"]) for v in near if v["url"]]
@@ -259,6 +362,8 @@ def shape(r: Any, today: dt.date, regions: tuple[str, ...]) -> dict:
         d["links"].append((OWN_PAGE, d["url"]))
     # Where there is room for one: the shop's page for this buy, else the buy's own, else any.
     d["link"] = (shops[0][1] if shops and store_url != UK_BUYS else "") or d["url"] or store_url
+    if d["interest"]:
+        d["links"] = [("View interest check", d["url"])] if d["url"] else []
     d["shops"] = ", ".join(v["name"] for v in vendors[:3])
     d["mine"] = d["vote"] == "good" or (d["liked"] >= 2 and d["vote"] != "bad")
     return d
@@ -273,11 +378,24 @@ def find(db: DB, today: dt.date, regions: tuple[str, ...], show: str = "") -> li
         today.isoformat(),
     )
     day = today.isoformat()
-    out = [shape(r, today, regions) for r in rows if r["ends"] or _coming(r["launch"], day)]
+    out = [
+        shape(r, today, regions)
+        for r in rows
+        if r["interest"]
+        or r["ends"]
+        or _coming(r["launch"], day)
+        or (r["source"] == KEYBOARDS and not r["launch"] and _coming(r["first_seen"][:10], day))
+    ]
     if show == "mine":
         return [b for b in out if b["mine"]]
+    if show == "interest":
+        return [b for b in out if b["interest"]]
+    if show == "closing":
+        return [b for b in out if b["open"] and b["days"] is not None and b["days"] <= SOON]
     if show == "coming":
-        return [b for b in out if not b["open"]]
+        return sorted(
+            (b for b in out if not b["open"] and not b["interest"]), key=lambda b: b["launch"]
+        )
     return [b for b in out if b["open"]]
 
 

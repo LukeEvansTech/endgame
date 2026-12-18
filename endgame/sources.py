@@ -1,5 +1,5 @@
 """The shops this app reads. Every one has a Shopify product feed, so no page is rendered.
-The feed is asked for with a browser's TLS handshake and this app's own name: see ``_read``."""
+The feed is asked for with a browser's TLS handshake and this app's own name: see ``fetch``."""
 
 from __future__ import annotations
 
@@ -40,15 +40,15 @@ SHOPS = [
 PAUSE = 8
 
 
-def _read(url: str, currency: str) -> list[collect.Item]:
-    """One shop's products. Shopify answers 429 by the client's TLS handshake, whatever the pace
+def fetch(url: str) -> bytes:
+    """A bounded read of a shop or forum page. Shopify answers 429 by the client's TLS handshake, whatever the pace
     or address: curl and Python are refused, a browser is not. So the handshake is a browser's;
     the User-Agent still says who is asking."""
     time.sleep(PAUSE)
     # With stream, the client's timeout is for a stalled read, not the whole one: keep a clock.
     late = time.monotonic() + 60
     got = browser.get(
-        f"{url}/products.json?limit=250",
+        url,
         impersonate="chrome",
         headers={"User-Agent": UA},
         timeout=40,
@@ -66,11 +66,18 @@ def _read(url: str, currency: str) -> list[collect.Item]:
                 raise collect.CollectError("feed too slow")
     finally:
         got.close()
-    items = collect.shopify_items(json.loads(body), url)
+    return body
+
+
+def _read(url: str, currency: str, catalogs: dict | None = None) -> list[collect.Item]:
+    data = json.loads(fetch(f"{url}/products.json?limit=250"))
+    items = collect.shopify_items(data, url)
+    if catalogs is not None and url in ("https://prototypist.net", "https://kbdfans.com"):
+        catalogs[url] = data["products"]
     for i in items:
         i.price = f"{i.price} {currency}" if i.price else ""
     return items
 
 
-def jobs() -> list[Job]:
-    return [(n, lambda u=u, c=c: _read(u, c)) for n, u, c in SHOPS]  # type: ignore[misc]
+def jobs(catalogs: dict | None = None) -> list[Job]:
+    return [(n, lambda u=u, c=c: _read(u, c, catalogs)) for n, u, c in SHOPS]  # type: ignore[misc]

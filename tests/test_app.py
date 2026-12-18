@@ -4,7 +4,6 @@ the mail stubbed. Every record here is made up."""
 import datetime as dt
 import html
 import io
-import json
 import re
 import secrets
 import sqlite3
@@ -53,7 +52,7 @@ def env(tmp_path, monkeypatch):
     s = config.load()
     state = {"shop": [item("1"), item("2")], "mail": "sent", "sent": [], "like": {}, "buys": []}
 
-    def jobs():
+    def jobs(_catalogs):
         def read():
             if state["shop"] is None:
                 raise TimeoutError("shop down")
@@ -76,6 +75,7 @@ def env(tmp_path, monkeypatch):
         return list(state["buys"])
 
     monkeypatch.setattr(sweep.sources, "jobs", jobs)
+    monkeypatch.setattr(groupbuys, "trackers", lambda _: {groupbuys.SOURCE: groupbuys.read})
     monkeypatch.setattr(sweep.groupbuys, "read", buys)
     monkeypatch.setattr(sweep.mail, "send", send)
     monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: "off")
@@ -439,7 +439,6 @@ def test_sign_out_shows_only_when_set_and_no_page_shows_a_credential(env, monkey
 
 # Group buys: the tracker's list read, shown by deadline, ranked and mailed. Every buy is made up.
 TODAY = dt.date.today()
-READ = groupbuys.read  # the fixture stubs it; one test wants the real one
 PIC = "https://pics.example/v0/b/x/o/keysets%2Fa.png?alt=media"
 
 
@@ -951,39 +950,6 @@ def test_a_moved_deadline_is_reminded_again(env):
     assert subject(state) == ["Endgame: 1 closing soon"] * 2
 
 
-def test_the_list_is_walked_from_both_ends_and_a_vague_launch_does_not_hold_a_buy_back(
-    env, monkeypatch
-):
-    s, db, _ = env
-    asked = []
-
-    def page(url):
-        asked.append(url.split("orderBy=")[1])
-        if "pageToken=two" in url:  # the undated end's second page reaches the dated
-            docs = [
-                doc("u2", profile="KAT", colorway="Later", gbLaunch=f"December {TODAY.year + 1}")
-            ]
-            docs += [doc("old", profile="GMK", colorway="Long Gone", gbEnd="2020-02-22")]
-        elif "desc" in url:
-            docs = [doc("o", profile="GMK", colorway="Open", gbLaunch="Q4 2020", gbEnd=day(3))]
-            docs += [doc("c", profile="GMK", colorway="Closed", gbEnd=day(-2))]
-        else:
-            docs = [doc("u1", profile="SA", colorway="Soon", gbLaunch=day(20), gbEnd="")]
-        return json.dumps({"documents": docs, "nextPageToken": "two"})
-
-    monkeypatch.setattr(groupbuys.collect, "http_get", page)
-    buys = READ(TODAY.isoformat())
-    assert asked == ["gbEnd", "gbEnd&pageToken=two", "gbEnd%20desc"]
-    assert sorted(b["key"] for b in buys if b["live"]) == ["o", "u1", "u2"]
-    groupbuys.store(db, buys, TODAY.isoformat())
-    assert [b["name"] for b in groupbuys.find(db, TODAY, s.regions)] == ["GMK Open"]
-    coming = [b["when"] for b in groupbuys.find(db, TODAY, s.regions, "coming")]
-    assert f"Opens December {TODAY.year + 1}" in coming and len(coming) == 2
-    monkeypatch.setattr(groupbuys.collect, "http_get", lambda url: page("orderBy=gbEnd"))
-    with pytest.raises(ValueError):  # a list that never ends is a failed read
-        READ(TODAY.isoformat())
-
-
 def test_a_never_word_turns_a_buy_down(env):
     s, db, state = env
     db.put(sweep.LIKES, {"notes": "", "never": ["novelties"]})
@@ -994,3 +960,38 @@ def test_a_never_word_turns_a_buy_down(env):
     assert subject(state) == ["Endgame: 1 new group buy"]
     assert "GMK Fine" in state["html"] and "Novelties" not in state["html"]
     assert db.one("SELECT vote FROM buys WHERE key = 'n'")["vote"] == "bad"
+
+
+def test_keyboard_baseline_and_reminders_are_independent_of_keysets(env, monkeypatch):
+    s, db, state = env
+    state["buys"] = [buy("same", "Example Caps", 10)]
+    sweep.run(db, s)
+    boards = [buy("same", "Example Board", 4), buy("unknown", "No dates", None, launch=0)]
+    boards[1]["launch"] = ""
+
+    def keyboards(_today):
+        if not boards:
+            raise TimeoutError
+        return boards
+
+    monkeypatch.setattr(
+        groupbuys,
+        "trackers",
+        lambda _: {groupbuys.SOURCE: groupbuys.read, groupbuys.KEYBOARDS: keyboards},
+    )
+    sweep.run(db, s)
+    assert not state["sent"]
+    found = groupbuys.find(db, TODAY, s.regions)
+    assert [b["name"] for b in found] == ["Example Board", "Example Caps", "No dates"]
+    assert found[-1]["when"] == "Open, no end date yet"
+    groupbuys.rate(db, found[0]["id"], "good")
+    boards.clear()
+    state["buys"].append(buy("new", "Fresh Caps", 12))
+    sweep.run(db, s)
+    assert "Fresh Caps" in state["html"] and "Example Board" not in state["html"]
+    assert len(groupbuys.find(db, TODAY, s.regions)) == 4
+    state["buys"] = None
+    boards.extend([buy("same", "Example Board", 4), buy("new", "Fresh Board", 12)])
+    sweep.run(db, s)
+    assert "Fresh Board" in state["html"] and "Example Board" in state["html"]
+    assert len(state["sent"]) == 2

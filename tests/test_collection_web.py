@@ -136,8 +136,8 @@ def test_the_largest_combined_digest_keeps_its_last_buy_and_both_links(
     groupbuys.store(db, [baseline], TODAY.isoformat())
     buys = [buy(f"k{i}", f"Buy {i:02d} " + "北" * 125, 20) for i in range(1, 42)]
     groupbuys.store(db, [baseline, *buys], TODAY.isoformat())
-    monkeypatch.setattr(sweep.sources, "jobs", lambda: [])
-    monkeypatch.setattr(sweep, "read_buys", lambda *_: True)
+    monkeypatch.setattr(sweep.sources, "jobs", lambda _: [])
+    monkeypatch.setattr(sweep, "read_buys", lambda *_: {(groupbuys.SOURCE, b["key"]) for b in buys})
     monkeypatch.setattr(sweep, "rank", lambda *_: (rows[:20], rows[20:]))
     sweep.run(db, s)
     html, text = sent[0][5:7]

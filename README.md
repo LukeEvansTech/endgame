@@ -2,11 +2,11 @@
 
 My keyboards, keycap sets, switches and parts, and a daily watch for new releases I might like.
 
-- **Group buys**, the home page: keycap group buys that are open, soonest deadline first, with
-  the ones for me and the ones still to open. They come from KeycapLendar's public list, read
-  with each sweep. The email carries new ones, and the ones I want a week and a day before
-  they close; its button opens those same ones, in the phone app or the browser, to rate.
-  Each links to the UK shop that runs it, when there is one, and to the buy's own page.
+- **Group buys**, the home page, shows open buys by deadline. Filter by keyboard or keycap,
+  see launches in Coming up, and see everything due in the next seven days in Closing soon.
+  Interest checks have their own list. Rate a board there and the rating follows it into
+  the sale. Mail announces new buys and reminds me a week and a day before my picks close.
+  Its button opens the same buys in the phone app or browser to rate.
 - **Collection** and **On order**: what I own, what I paid, who from, and the orders and group
   buys still to arrive. The records are built outside the app and loaded as one file; they live
   in the app's database, never in this repository. A piece's state (received, lost and so on) is
@@ -23,6 +23,21 @@ Every shop is read from its Shopify product feed (`endgame/sources.py`). Without
 `ENDGAME_LLM_URL` new listings are still mailed, unranked.
 
 Built on [fieldkit](https://github.com/LukeEvansTech/fieldkit).
+
+## Keyboard calendar
+
+Each sweep keeps KeycapLendar for keysets. It reads keyboard dates from ProtoTypist,
+KBDfans and its project updates, UniKeys, Divinikey, alexotos, KeyAtlas and KeebTracker.
+It checks the front pages of Geekhack's Interest Checks and Group Buys boards for
+keyboard topics. A forum sale needs a dated window in its title. Shop feeds cover the
+latest 250 products. A listing outside these pages or without recognizable dates can be missed.
+
+A shared shop link or matching board name joins reports. Prefer ProtoTypist's UK dates
+and closed status, then direct vendor dates, then trackers. An undated alexotos buy
+is shown for up to 30 days from its addition. It gets no deadline reminders.
+Interest checks are browsable before dates are confirmed. They only enter new-buy
+mail when a sale is listed. Each feed starts with a silent baseline. If a read fails,
+its last snapshot stays available but cannot trigger mail on its own.
 
 ## Run it
 

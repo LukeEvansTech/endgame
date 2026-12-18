@@ -109,13 +109,23 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     def today() -> dt.date:
         return dt.datetime.now(ZoneInfo(s.common.timezone)).date()
 
+    shows = {
+        "": "Open now",
+        "mine": "For you",
+        "coming": "Coming up",
+        "interest": "Interest checks",
+        "closing": "Closing soon",
+    }
+    kinds = {"": "All", "keyboard": "Keyboards", "keycap": "Keycaps"}
+
     @app.get("/", response_class=HTMLResponse)
-    def buys(request: Request, show: str = "", conflict: int = 0):
+    def buys(request: Request, show: str = "", conflict: int = 0, kind: str = ""):
         """Group buys, the soonest deadline first."""
-        shows = {"": "Open now", "mine": "For you", "coming": "Coming up"}
-        if show not in shows:
+        if show not in shows or kind not in kinds:
             raise pages.not_found("No such list of group buys", "Open Group buys", "/")
         rows = groupbuys.find(db, today(), s.regions, show)
+        if kind:
+            rows = [r for r in rows if r["kind"] == kind]
         notices = []
         if 0 < conflict < 2**63:
             # A Bad vote may have removed the buy from For you. Prefer the displayed snapshot.
@@ -135,6 +145,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             "buys.html",
             "buys",
             buys=rows,
+            kind=kind,
+            kinds=kinds,
             show=show,
             shows=shows,
             notices=notices,
@@ -146,18 +158,22 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         rating: str = Form(""),
         value: str = Form(""),
         back: str = Form(""),
+        kind: str = Form(""),
         version: int = Form(-1),
     ):
         if value:  # a page opened before the shared store posts value=1, 0 or -1
             rating = {"1": "good", "-1": "bad", "0": "clear"}.get(value, "")
-        show = back if back in ("mine", "coming") else ""
+        show = back if back in shows else ""
+        kind = kind if kind in kinds else ""
         if rating in ("clear", "good", "bad"):
             try:
                 # Versions are non-negative. An old, unversioned form can only reload the list.
                 if groupbuys.rate(db, buy_id, "" if rating == "clear" else rating, seen=version):
-                    return RedirectResponse(pages.href("/", show=show) + f"#buy-{buy_id}", 303)
+                    return RedirectResponse(
+                        pages.href("/", show=show, kind=kind) + f"#buy-{buy_id}", 303
+                    )
             except verdict.Stale:
-                return RedirectResponse(pages.href("/", show=show, conflict=buy_id), 303)
+                return RedirectResponse(pages.href("/", show=show, kind=kind, conflict=buy_id), 303)
         raise pages.not_found("Group buy not found", "Open Group buys", "/")
 
     def mail_want(fields: dict[str, str], undo: bool = False):
@@ -177,7 +193,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             raise pages.not_found("Group buy not found", "Open Group buys", "/")
         # the Open button goes to the list that shows the buy: one not open yet is on Coming up
         coming = not groupbuys.shape(row, today(), s.regions)["open"]
-        name, back = row["name"], f"/{'?show=coming' if coming else ''}#buy-{buy_id}"
+        show = "interest" if row["interest"] else "coming" if coming else ""
+        name, back = row["name"], pages.href("/", show=show) + f"#buy-{buy_id}"
         if not undo:
             replaced, rev = groupbuys.rate(db, buy_id, rating) or ("", 0)
             title = verdict.WORDS[rating][0]

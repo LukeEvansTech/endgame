@@ -102,6 +102,7 @@ def migrate(c: sqlite3.Connection) -> None:
     # His verdict on a buy as fieldkit's store keeps it: 'good', 'bad' or NULL, its version
     # (from the clock, so no old write fits a later row) and when it last changed.
     c.execute("BEGIN IMMEDIATE")  # two processes starting together must not both add a column
+    add_column(c, "buys", "interest", "INTEGER NOT NULL DEFAULT 0")
     add_column(c, "buys", "vote", "TEXT")
     add_column(c, "buys", "voted", "TEXT")
     add_column(c, "buys", "vote_rev", "INTEGER NOT NULL DEFAULT 0")
