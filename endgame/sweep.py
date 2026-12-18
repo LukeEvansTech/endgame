@@ -135,21 +135,33 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
     return sorted(picks, key=lambda r: -r["liked"]), rest
 
 
-def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
-    """Read the group-buy list, store it and rank what has no verdict yet, with at most
-    ``asks`` model calls: what the shops left of the sweep's cap. A failed read is recorded
-    and changes nothing; False then, so nothing is mailed from an old read."""
-    began = dt.datetime.now()
-    try:
-        today = dt.datetime.now(ZoneInfo(s.common.timezone)).date().isoformat()
-        buys = groupbuys.read(today)
-    except Exception as e:  # pylint: disable=broad-exception-caught
-        log.warning("group buys not read: %s", type(e).__name__)
-        runs.source(db, run_id, groupbuys.SOURCE, error=type(e).__name__)
-        return False
-    seconds = (dt.datetime.now() - began).total_seconds()
-    count = groupbuys.store(db, buys, today)
-    runs.source(db, run_id, groupbuys.SOURCE, count=count, seconds=seconds)
+def read_buys(
+    db: DB, s: Settings, run_id: int, asks: int, catalogs: dict | None = None
+) -> set[tuple[str, str]]:
+    """Only rank and mail buys from trackers that returned a complete list this sweep."""
+    today = dt.datetime.now(ZoneInfo(s.common.timezone)).date().isoformat()
+    fresh: set[tuple[str, str]] = set()
+    results = {}
+    for source, read in groupbuys.trackers(catalogs or {}).items():
+        began = dt.datetime.now()
+        try:
+            buys = read(today)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            log.warning("%s not read: %s", source, type(e).__name__)
+            runs.source(db, run_id, source, error=type(e).__name__)
+            continue
+        seconds = (dt.datetime.now() - began).total_seconds()
+        if source == groupbuys.SOURCE:
+            count = groupbuys.store(db, buys, today, source)
+            fresh.update((source, b["key"]) for b in buys if b["live"])
+        else:
+            results[source] = buys
+            count = sum(b["live"] for b in buys)
+        runs.source(db, run_id, source, count=count, seconds=seconds)
+    if results:
+        fresh.update((groupbuys.KEYBOARDS, key) for key in groupbuys.combine(db, results, today))
+    if not fresh:
+        return fresh
     c = s.common
     model = LLM(c.llm_url, c.llm_key, c.llm_model)
     mine, owned = likes(db), collection.owned(db)
@@ -159,6 +171,8 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
         today,
     )
     for r in live:
+        if (r["source"], r["key"]) not in fresh:
+            continue
         # A Never word turns a buy down as he would have: listed still, never mailed or ranked.
         if not r["vote"] and unwanted(r["name"], [], mine["never"]):
             groupbuys.rate(db, r["id"], "bad")
@@ -176,7 +190,15 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
         jpeg = images.as_jpeg((s.img_dir / photo).read_bytes(), 768) if photo else None
         told = {
             "name": r["name"],
-            "kind": "keycap set group buy",
+            "kind": (
+                "keyboard interest check"
+                if r["interest"]
+                else (
+                    "keyboard group buy"
+                    if r["source"] == groupbuys.KEYBOARDS
+                    else "keycap set group buy"
+                )
+            ),
             "designer": r["designer"],
             "shops": [v["name"] for v in json.loads(r["vendors"])],
             "notes": r["notes"][:600],
@@ -187,7 +209,7 @@ def read_buys(db: DB, s: Settings, run_id: int, asks: int) -> bool:
                 "UPDATE buys SET liked = ?, reason = ?, judged = ? WHERE id = ?",
                 *(got[0], got[1], runs.now(), r["id"]),
             )
-    return True
+    return fresh
 
 
 def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -323,7 +345,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
     try:
         new: list[collect.Item] = []
         read: dict[str, list[str]] = {}  # the keys each shop showed this sweep
-        for got in collect.run(sources.jobs()):
+        catalogs: dict = {}
+        for got in collect.run(sources.jobs(catalogs)):
             if got.items is None:  # a failed read is not an empty one
                 runs.source(db, run_id, got.name, error=got.error, seconds=got.seconds)
                 continue
@@ -336,9 +359,13 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         new_buys: list[dict] = []
         closing: list[dict] = []
         # The shops asked the model once for each listing no Never word hid, up to the cap.
-        if not sample and read_buys(db, s, run_id, s.judge_cap - len(picks) - len(rest)):
+        if not sample and (
+            trackers := read_buys(db, s, run_id, s.judge_cap - len(picks) - len(rest), catalogs)
+        ):
             today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
             new_buys, closing = groupbuys.due(db, today, s.regions)
+            new_buys = [b for b in new_buys if (b["source"], b["key"]) in trackers]
+            closing = [b for b in closing if (b["source"], b["key"]) in trackers]
         call = bool(new_buys) or groupbuys.uncalled(closing)
         # One mail carries only so many; the others are on the New page, and are not marked
         # as mailed.
