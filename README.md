@@ -35,7 +35,7 @@ latest 250 products. A listing outside these pages or without recognizable dates
 A shared shop link or matching board name joins reports. Prefer ProtoTypist's UK dates
 and closed status, then direct vendor dates, then trackers. An undated alexotos buy
 is shown for up to 30 days from its addition. It gets no deadline reminders.
-Interest checks are browseable before dates are confirmed. They only enter new-buy
+Interest checks are browsable before dates are confirmed. They only enter new-buy
 mail when a sale is listed. Each feed starts with a silent baseline. If a read fails,
 its last snapshot stays available but cannot trigger mail on its own.
 

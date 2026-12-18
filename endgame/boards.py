@@ -28,7 +28,7 @@ ATLAS = "https://keyatlas.io/projects?category=KEYBOARDS"
 KEEB = "https://keebtracker.org/group-buys"
 GEEK = "https://geekhack.org/index.php?"
 MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*"
-DATE = rf"({MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:\s*,?\s*(20\d\d))?"
+DATE = rf"({MONTH})\s+(\d{{1,2}})(?:st|[nr]d|th)?(?:\s*,?\s*(20\d\d))?"
 WINDOW = re.compile(rf"{DATE}\s*(?:[-–—]|to)\s*{DATE}", re.I)
 
 
