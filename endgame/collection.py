@@ -174,7 +174,7 @@ def set_photo(db: DB, piece: str, name: str) -> None:
 
 
 def words(i: dict) -> str:
-    """What a piece is searched by: what its rows show but the price, and its order number."""
+    """What a piece is searched by: its row but the price and date, and its order number."""
     keys = ("id", "item", "variant", "category", "maker", "vendor", "order_ref", "state")
     return " ".join([*(i[k] for k in keys), i["projected_ship"]])
 

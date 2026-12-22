@@ -39,7 +39,7 @@ def test_a_match_past_the_first_page_is_found_without_its_accents(phone):  # noq
     first = client.get("/api/v1/collection").json()
     assert first["total"] > api.PER_PAGE and "Z1" not in [i["id"] for i in first["items"]]
     assert [i["id"] for i in client.get("/api/v1/collection?q=ZOE").json()["items"]] == ["Z1"]
-    nothing = unescape(client.get("/collection?q=nowhere").text)
+    nothing = unescape(client.get("/collection?q=+nowhere+").text)
     assert "Nothing matches “nowhere”" in nothing and 'id="results"' in nothing
 
 

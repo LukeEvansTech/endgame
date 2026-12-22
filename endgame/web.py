@@ -258,7 +258,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             items=items,
             total=sum(i["gbp_paid"] or 0 for i in items),
             unpriced=sum(1 for i in items if i["gbp_paid"] is None),
-            f={"show": show, "category": category, "vendor": vendor, "q": q},
+            f={"show": show, "category": category, "vendor": vendor, "q": q.strip()},
             groups=collection.GROUPS,
             categories=sorted({i["category"] for i in everything if i["category"]}),
             vendors=sorted({i["vendor"] for i in everything if i["vendor"]}),
