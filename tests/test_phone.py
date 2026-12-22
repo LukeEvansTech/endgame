@@ -102,9 +102,11 @@ def test_the_collection_reads_as_the_pages_show_it(phone):
     one = client.get("/api/v1/shelf?show=open&q=sample").json()
     assert (one["pieces"], one["pieces_label"], shelf["pieces_label"]) == (1, "Piece", "Pieces")
     # The words for a screen with nothing on it are the server's.
-    assert client.get("/api/v1/shelf?q=nothing-has-this").json()["empty"]["title"] == (
-        "Nothing matches"
-    )
+    nothing = client.get("/api/v1/shelf?q=nowhere").json()
+    same("shelf-nomatch", nothing)
+    assert nothing["empty"]["title"] == "Nothing matches “nowhere”"
+    unmatched = client.get("/api/v1/shelf?category=none").json()
+    assert unmatched["empty"]["title"] == "Nothing matches"
     piece = client.get("/api/v1/collection/K2").json()
     same("piece", piece)
     assert {"label": "Ships", "value": "Q1 2027"} in piece["facts"]

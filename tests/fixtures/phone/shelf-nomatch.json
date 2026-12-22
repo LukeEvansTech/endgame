@@ -1,0 +1,63 @@
+{
+  "loaded": true,
+  "pieces": 0,
+  "pieces_label": "Pieces",
+  "empty": {
+    "title": "Nothing matches “nowhere”",
+    "text": "Reset the filters or clear the search to see more."
+  },
+  "paid": "£0",
+  "paid_note": "",
+  "filters": {
+    "show": [
+      {
+        "value": "",
+        "word": "Everything"
+      },
+      {
+        "value": "open",
+        "word": "On order"
+      },
+      {
+        "value": "have",
+        "word": "On the shelf"
+      },
+      {
+        "value": "closed",
+        "word": "Cancelled, refunded, sold or lost"
+      }
+    ],
+    "category": [
+      {
+        "value": "",
+        "word": "All"
+      },
+      {
+        "value": "keyboard",
+        "word": "keyboard"
+      },
+      {
+        "value": "keycaps",
+        "word": "keycaps"
+      },
+      {
+        "value": "switches",
+        "word": "switches"
+      }
+    ],
+    "vendor": [
+      {
+        "value": "",
+        "word": "All"
+      },
+      {
+        "value": "Example Caps",
+        "word": "Example Caps"
+      },
+      {
+        "value": "Sample Keys",
+        "word": "Sample Keys"
+      }
+    ]
+  }
+}

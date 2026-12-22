@@ -128,6 +128,8 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         figure, note = total(items)
         filtered = bool(show or category or vendor or q.strip())
         nothing = NO_MATCH if filtered else ("No pieces", "")
+        if q.strip():
+            nothing = (f"{NO_MATCH[0]} “{q.strip()}”", NO_MATCH[1])
         if hide == "cancelled" and not filtered:
             nothing = HIDDEN
         return {

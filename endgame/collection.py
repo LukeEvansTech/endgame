@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 
 from fieldkit.db import DB
+from fieldkit.find import matches
 
 # The dataset's states, grouped the way the pages show them.
 GROUPS = {
@@ -172,6 +173,12 @@ def set_photo(db: DB, piece: str, name: str) -> None:
     )
 
 
+def words(i: dict) -> str:
+    """What a piece is searched by: what its rows show but the price, and its order number."""
+    keys = ("id", "item", "variant", "category", "maker", "vendor", "order_ref", "state")
+    return " ".join([*(i[k] for k in keys), i["projected_ship"]])
+
+
 def find(
     db: DB, show: str = "", category: str = "", vendor: str = "", q: str = "", hide: str = ""
 ) -> list[dict]:
@@ -196,10 +203,7 @@ def find(
             continue
         if vendor and d["vendor"] != vendor:
             continue
-        words = " ".join(
-            [d["item"], d["variant"], d["maker"], d["vendor"], d["order_ref"], d["id"]]
-        ).lower()
-        if q and not all(w in words for w in q.lower().split()):
+        if not matches(q, words(d)):
             continue
         out.append(d)
     return out

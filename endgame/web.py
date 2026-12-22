@@ -57,7 +57,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     app.add_middleware(guard.HostGuard, hosts=s.hosts)
 
     tpl = Jinja2Templates(directory=HERE / "templates")
-    tpl.env.filters.update(gbp=phone.gbp)
+    tpl.env.filters.update(gbp=phone.gbp, piece_words=collection.words)
     pages.register(tpl.env, "endgame", TABS, tz=s.common.timezone)
     pages.errors(
         app,

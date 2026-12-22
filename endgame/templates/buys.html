@@ -17,10 +17,11 @@
   <div class="panel">{{ fkp.empty("No group buys here", message) }}</div>
 {% else %}
 {% set subtitle = {"coming": "Earliest launch first", "interest": "Dates not yet confirmed", "closing": "Closing in the next seven days"} %}
+{{ fkp.finder("buys", placeholder="Name, designer or shop") }}
 {{ fkp.page_head(shows[show] if show else "Group buys", buys | length, "interest check" if show == "interest" else "group buy", sub=subtitle.get(show, "Soonest deadline first")) }}
-<ul class="grid grid-big">
+<ul class="grid grid-big" id="buys">
   {% for b in buys %}
-  <li class="cell" id="buy-{{ b.id }}">
+  <li class="cell" id="buy-{{ b.id }}" data-q="{{ b.name }} {{ "Keyboard" if b.kind == "keyboard" else "Keycaps" }} {{ b.designer }} {{ b.vendors | map(attribute='name') | join(' ') }} {{ b.reason }}">
     <div class="cell-body">
       <span class="cell-head"><span>{{ b.when }}{% if b.mine %} {{ fkp.badge("For you", "ok") }}{% endif %}</span><span class="num">{{ b.ends or b.launch }}</span></span>
       <a class="ph" href="{{ b.link or '#buy-' ~ b.id }}" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">{% if b.photo %}<img src="/img/{{ b.photo }}" alt="" loading="lazy" decoding="async">{% else %}<span class="no-ph">No photo</span>{% endif %}</a>
