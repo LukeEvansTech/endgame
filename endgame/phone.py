@@ -117,6 +117,7 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
             scheduler.next_time(s.schedule, s.common.timezone) if s.watch_on else None
         ),
         delivered=delivered,
+        common=s.common,
     )
 
     @app.get("/api/v1/shelf")
