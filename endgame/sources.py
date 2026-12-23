@@ -37,7 +37,8 @@ SHOPS = [
     ("EzKeeb", "https://www.ezkeeb.com", "HKD"),
 ]
 # Shopify limits one address across all its shops, and answers a quick run of reads with 429.
-PAUSE = 8
+# 2 s apart drew none in five sweeps' worth of reads; 8 s was most of a sweep.
+PAUSE = 2
 
 
 def fetch(url: str) -> bytes:
