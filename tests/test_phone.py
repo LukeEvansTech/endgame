@@ -360,3 +360,20 @@ def test_a_tile_has_a_short_badge_and_the_piece_screen_the_whole_state(phone):
     collection.replace(db, [RECORDS[0] | {"state": long}])
     assert client.get("/api/v1/collection").json()["items"][0]["state"] == "check delivery"
     assert client.get("/api/v1/collection/K1").json()["state"] == long
+
+
+def test_an_uploaded_photo_is_never_replaced_by_an_imported_link(env):
+    _, db, _ = env
+    link, newer = "https://img.example.test/a.jpg", "https://img.example.test/b.jpg"
+    owed = "SELECT id FROM piece_photos WHERE url != '' AND fetched != url"  # what is fetched next
+    collection.set_photo(db, "K1", "mine.jpg")  # a piece that had no link
+    collection.photo_links(db, {"K2": link})
+    db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url WHERE id = 'K2'")
+    collection.set_photo(db, "K2", "mine.jpg")  # over a photo a link brought
+    assert collection.photo_links(db, {"K1": link, "K2": newer}) == 0
+    assert db.all(owed) == []
+    # a photo that came from a link still gives way to a newer link
+    collection.photo_links(db, {"K3": link})
+    db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url WHERE id = 'K3'")
+    assert collection.photo_links(db, {"K3": newer}) == 1
+    assert [r["id"] for r in db.all(owed)] == ["K3"]
