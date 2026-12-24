@@ -1,19 +1,21 @@
-"""The phone's JSON under /api/v1: what the pages show, in the pages' words. It writes three
-things: a piece's state, the verdict on a group buy, and fieldkit's own, a phone adding or removing itself for alerts
+"""The phone's JSON under /api/v1: what the pages show, in the pages' words. It writes a
+piece's state and photo, the likes, the verdict on a group buy, and fieldkit's own, a phone adding or removing itself for alerts
 (``/api/v1/devices/{token}``). Sign-in is the gateway's, as for the pages. Photos are the pages' own ``/img/<name>``,
 sent as paths on this server."""
 
 from __future__ import annotations
 
+import base64
+import binascii
 import datetime as dt
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import Body, FastAPI, Path, Request
-from fieldkit import api, scheduler, verdict
+from fieldkit import api, images, scheduler, verdict
 from fieldkit.db import DB
 
-from . import collection, groupbuys
+from . import collection, groupbuys, sweep
 from .config import Settings
 
 NEW_GROUPS = {"picks": "For you", "other": "Other new listings"}
@@ -30,6 +32,7 @@ BADGE = {
     "check: shipped, no delivery record": "check delivery",
     "group buy, not yet shipped": "in group buy",
 }
+PHOTO_UPLOAD = 25_000_000
 NO_ORDERS = ("Nothing on order", "Nothing is on order or waiting to be chased.")
 
 
@@ -255,6 +258,56 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
             raise api.Problem(404, "No piece by that record id.")
         api.check_seen(seen, had)
         return one_piece(piece_id)
+
+    @app.put("/api/v1/collection/{piece_id}/photo")
+    def give_photo(piece_id: str, image: str = Body(..., embed=True)) -> dict[str, Any]:
+        """``image`` is the picture's bytes in base64, as the phone's JSON calls send data."""
+        one_piece(piece_id)
+        if len(image) > PHOTO_UPLOAD * 4 // 3 + 4:
+            raise api.Problem(413, "That photo is too large.")
+        try:
+            name = images.store(base64.b64decode(image, validate=True), s.img_dir, 1600)
+        except (binascii.Error, ValueError) as e:
+            raise api.Problem(400, "That is not a photo.") from e
+        collection.set_photo(db, piece_id, name)
+        return one_piece(piece_id)
+
+    @app.get("/api/v1/likes")
+    def likes() -> dict[str, Any]:
+        """The Likes page as a form the phone draws."""
+        stored = db.get(sweep.LIKES, {})  # one read: the form and its version must agree
+        now = sweep.likes_from(stored)
+        notes = {
+            "name": "notes",
+            "label": "Notes for the judge",
+            "kind": "long",
+            "value": now["notes"],
+            "help": "What you buy and what you do not. New listings are ranked against these.",
+        }
+        never = {
+            "name": "never",
+            "label": "Never",
+            "kind": "long",
+            "value": ", ".join(now["never"]),
+            "help": "Words that hide a listing when its title or tags carry one, separated by commas.",
+        }
+        return {
+            "title": "Likes",
+            "groups": [{"fields": [notes, never]}],
+            "submit_label": "Save",
+            "seen": sweep.likes_version(stored),
+        }
+
+    @app.put("/api/v1/likes")
+    def save_likes(
+        seen: str = Body(...), notes: str = Body(""), never: str = Body("")
+    ) -> dict[str, str]:
+        """A field left out is empty, as the phone sends a form."""
+        if not sweep.save_likes(db, seen, notes, never):
+            raise api.Problem(
+                409, "Your edits were not saved because Likes changed elsewhere.", form=likes()
+            )
+        return {"message": sweep.SAVED}
 
     @app.get("/api/v1/orders")
     def orders() -> dict[str, Any]:

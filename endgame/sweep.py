@@ -30,6 +30,7 @@ ENV = Environment(
 )
 MAX_PICKS, MAX_REST = 20, 40
 HEARTBEAT = "heartbeat_week"
+SAVED = "Saved. The next sweep ranks new listings against these."
 LIKES = "likes"  # {"notes": str, "never": [words]}, edited on the Likes page
 
 
