@@ -303,7 +303,11 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         seen: str = Body(...), notes: str = Body(""), never: str = Body("")
     ) -> dict[str, str]:
         """A field left out is empty, as the phone sends a form."""
-        if not sweep.save_likes(db, seen, notes, never):
+        try:
+            saved = sweep.save_likes(db, seen, notes, never)
+        except sweep.TooLong as e:
+            raise api.Problem(400, str(e), field=e.field) from e
+        if not saved:
             raise api.Problem(
                 409, "Your edits were not saved because Likes changed elsewhere.", form=likes()
             )

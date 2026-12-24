@@ -31,6 +31,7 @@ ENV = Environment(
 MAX_PICKS, MAX_REST = 20, 40
 HEARTBEAT = "heartbeat_week"
 SAVED = "Saved. The next sweep ranks new listings against these."
+MAX_NOTES, MAX_NEVER = 4000, 200
 LIKES = "likes"  # {"notes": str, "never": [words]}, edited on the Likes page
 
 
@@ -48,10 +49,19 @@ def likes_version(stored: dict) -> str:
     return hashlib.sha256(json.dumps(stored, sort_keys=True).encode()).hexdigest()[:16]
 
 
+class TooLong(ValueError):
+    """More than the likes hold. ``field`` is the one to shorten."""
+
+    def __init__(self, field: str, error: str) -> None:
+        super().__init__(error)
+        self.field = field
+
+
 def save_likes(db: DB, was: str, notes: str, never: str) -> bool:
     """Store the likes if they are still as the form saw them; False when they changed since.
     The check and the write are one transaction. A field sent back unchanged keeps its stored
-    value."""
+    value. Raises ``TooLong`` and stores nothing when there is more than fits: cut short, his words
+    would be lost behind a "Saved"."""
     with db.tx() as c:
         c.execute("BEGIN IMMEDIATE")
         row = c.execute("SELECT value FROM kv WHERE key = ?", (LIKES,)).fetchone()
@@ -59,11 +69,17 @@ def save_likes(db: DB, was: str, notes: str, never: str) -> bool:
         if likes_version(stored) != was:
             return False
         new = dict(stored)
-        text = notes.replace("\r\n", "\n").strip()[:4000]
+        text = notes.replace("\r\n", "\n").strip()
         if text != str(stored.get("notes", "")).strip():
+            if len(text) > MAX_NOTES:
+                size = f"{len(text):,} characters and can be {MAX_NOTES:,} at most"
+                raise TooLong("notes", f"Not saved: the notes are {size}.")
             new["notes"] = text
-        words = [w.strip().lower() for w in never.replace("\n", ",").split(",") if w.strip()][:200]
+        words = [w.strip().lower() for w in never.replace("\n", ",").split(",") if w.strip()]
         if words != likes_from(stored)["never"]:
+            if len(words) > MAX_NEVER:
+                size = f"{len(words):,} Never words and there can be {MAX_NEVER:,} at most"
+                raise TooLong("never", f"Not saved: there are {size}.")
             new["never"] = words
         if new != stored:
             c.execute(

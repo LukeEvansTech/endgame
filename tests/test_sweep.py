@@ -183,6 +183,27 @@ def test_an_edit_of_the_likes_from_an_old_page_is_refused_and_handed_back(env):
     assert sweep.likes(db) == {"notes": "", "never": []}
 
 
+@pytest.mark.parametrize(
+    "field, words", [("notes", "x" * 4001), ("never", ", ".join(f"w{n}" for n in range(201)))]
+)
+def test_likes_too_long_to_keep_are_refused_and_never_cut_short(env, field, words):
+    s, db, _ = env
+    db.put(sweep.LIKES, {"notes": "GMK sets", "never": ["deskmat"]})
+    was = sweep.likes_version(db.get(sweep.LIKES, {}))
+    client = TestClient(create_app(s, db), base_url=BASE)
+    body = {"notes": "GMK sets", "never": "deskmat"} | {field: words}
+    phone = client.put("/api/v1/likes", json=body | {"seen": was})
+    assert phone.status_code == 400 and phone.json()["field"] == field
+    assert "at most" in phone.json()["error"]
+    page = client.post("/likes", data=body | {"was": was}, headers={"accept": "text/html"})
+    assert page.status_code == 400 and words in page.text and "at most" in page.text
+    assert client.post("/likes", data=body | {"was": was}).status_code == 400
+    assert sweep.likes(db) == {"notes": "GMK sets", "never": ["deskmat"]}
+    # As much as fits is kept whole.
+    assert sweep.save_likes(db, was, "x" * 4000, ",".join(f"w{n}" for n in range(200)))
+    assert len(sweep.likes(db)["notes"]) == 4000 and len(sweep.likes(db)["never"]) == 200
+
+
 @pytest.mark.parametrize("never", ["a\nb, A ,, ", "a,b,a"])
 def test_never_words_are_kept_as_a_list_however_they_are_typed(env, never):
     _, db, _ = env
