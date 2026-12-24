@@ -292,7 +292,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     def likes_page(request: Request, saved: str = ""):
         return show_likes(request, saved)
 
-    def show_likes(request: Request, saved="", draft=None):
+    def show_likes(request: Request, saved="", draft=None, too_long=""):
         stored = db.get(sweep.LIKES, {})  # one read: the form and its version must agree
         return page(
             request,
@@ -301,11 +301,11 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             p=sweep.likes_from(stored),
             was=sweep.likes_version(stored),
             notices=(
-                [("bad", "Your edits were not saved because Likes changed elsewhere.")]
+                [("bad", too_long or "Your edits were not saved because Likes changed elsewhere.")]
                 if draft is not None
                 else ([("ok", sweep.SAVED)] if saved else [])
             ),
-            status_code=409 if draft is not None else 200,
+            status_code=400 if too_long else 409 if draft is not None else 200,
             draft=draft,
         )
 
@@ -313,9 +313,16 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     def likes_save(
         request: Request, was: str = Form(...), notes: str = Form(""), never: str = Form("")
     ):
-        if not sweep.save_likes(db, was, notes, never):
+        draft = [("Notes", notes), ("Never", never)]
+        try:
+            saved = sweep.save_likes(db, was, notes, never)
+        except sweep.TooLong as e:
             if pages.browser_form(request):
-                return show_likes(request, draft=[("Notes", notes), ("Never", never)])
+                return show_likes(request, draft=draft, too_long=str(e))
+            raise HTTPException(400, str(e)) from e
+        if not saved:
+            if pages.browser_form(request):
+                return show_likes(request, draft=draft)
             raise HTTPException(409, "the likes changed since this page was opened; reload it")
         return RedirectResponse("/likes?saved=1", status_code=303)
 
