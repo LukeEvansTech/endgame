@@ -362,8 +362,8 @@ def test_a_tile_has_a_short_badge_and_the_piece_screen_the_whole_state(phone):
     assert client.get("/api/v1/collection/K1").json()["state"] == long
 
 
-def test_an_uploaded_photo_is_never_replaced_by_an_imported_link(env):
-    _, db, _ = env
+def test_an_uploaded_photo_is_never_replaced_by_an_imported_link(phone):
+    _, db = phone
     link, newer = "https://img.example.test/a.jpg", "https://img.example.test/b.jpg"
     owed = "SELECT id FROM piece_photos WHERE url != '' AND fetched != url"  # what is fetched next
     collection.set_photo(db, "K1", "mine.jpg")  # a piece that had no link
