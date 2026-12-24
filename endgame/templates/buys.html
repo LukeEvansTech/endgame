@@ -5,16 +5,7 @@
 {{ fkp.filter_links("/", query, "show", (shows.items() | list)[1:], show, blank="Open now", label="Show") }}
 {{ fkp.filter_links("/", query, "kind", (kinds.items() | list)[1:], kind, label="Type") }}
 {% if not buys %}
-  {% if kind or show in ("interest", "closing") %}
-    {% set message = "No matches for these filters. Try All or check back after the next sweep." %}
-  {% elif show == "mine" %}
-    {% set message = "No group buy is for you yet. Rate one Good, or wait for the model to pick one." %}
-  {% elif show == "coming" %}
-    {% set message = "No upcoming group buys have been announced." %}
-  {% else %}
-    {% set message = "No group buys are open yet. The calendar updates with each sweep." %}
-  {% endif %}
-  <div class="panel">{{ fkp.empty("No group buys here", message) }}</div>
+  <div class="panel">{{ fkp.empty("No group buys here", nothing) }}</div>
 {% else %}
 {% set subtitle = {"coming": "Earliest launch first", "interest": "Dates not yet confirmed", "closing": "Closing in the next seven days"} %}
 {{ fkp.finder("buys", placeholder="Name, designer or shop") }}

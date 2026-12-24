@@ -3,13 +3,15 @@ phone app decodes copies of the same files. Every name, shop and price here is m
 
 ``ENDGAME_WRITE_FIXTURES=1 python -m pytest tests/test_phone.py`` writes them again."""
 
+import datetime as dt
 import json
 import os
 from pathlib import Path
 
 import pytest
 from endgame import __main__ as cli
-from endgame import collection, config
+from endgame import collection, config, groupbuys
+from endgame import phone as api_module
 from endgame.db import open_db
 from endgame.web import create_app
 from fastapi.testclient import TestClient
@@ -138,6 +140,68 @@ def test_orders_are_grouped_by_state(phone):
         "chase: not shipped",
         "group buy: in production",
     ]
+
+
+def test_group_buys_read_and_are_rated_as_on_the_home_page(phone, monkeypatch):
+    client, db = phone
+
+    class Day(dt.datetime):  # the fixture's deadlines are counted from one day
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 2, 12, tzinfo=tz)
+
+    monkeypatch.setattr(api_module.dt, "datetime", Day)
+    nothing = client.get("/api/v1/buys").json()
+    assert nothing["items"] == [] and nothing["empty"]["title"] == "No group buys here"
+    row = {"designer": "Someone", "launch": "2025-12-20", "ends": "2026-01-08", "image": ""}
+    row |= {"url": "https://ic.example/one", "notes": "", "live": True}
+    near = {"name": "Near Shop", "region": "United Kingdom", "url": "https://near.example/one"}
+    far = {"name": "Far Shop", "region": "America", "url": ""}
+    caps = [row | {"key": "one", "name": "GMK Invented R3", "vendors": [far, near]}]
+    caps += [row | {"key": "later", "name": "KAT Later", "vendors": [], "launch": "Q3 2026"}]
+    caps[1] |= {"ends": "", "url": "javascript:alert(1)", "designer": ""}
+    groupbuys.store(db, caps, "2026-01-02")
+    board = row | {"key": "b", "name": "Board Three", "ends": "", "launch": ""}
+    board["vendors"] = [far | {"url": "https://ic.example/one"}, near | {"region": "Europe"}]
+    groupbuys.store(db, [board | {"designer": ""}], "2026-01-02", groupbuys.KEYBOARDS)
+    db.run("UPDATE buys SET vote_rev = 7, first_seen = '2026-01-02 07:00:00'")
+    db.run("UPDATE buys SET liked = 3, reason = 'a GMK set', photo = 'b.jpg' WHERE key = 'one'")
+    page = client.get("/api/v1/buys").json()
+    same("buys", page)
+    one, undated = page["items"]
+    assert (one["name"], one["when"], one["mine"]) == (
+        "GMK Invented R3",
+        "6 days left · 2026-01-08",
+        True,
+    )
+    assert one["shops"] == "Near Shop, Far Shop" and one["line"] == "Keycaps · Someone"
+    assert [x["label"] for x in one["links"]] == ["Open at Near Shop", "Open group buy"]
+    assert undated["when"] == "Open, no end date yet" and undated["line"] == "Keyboard"
+    # A board's shops are each linked, one address once.
+    assert [x["label"] for x in undated["links"]] == ["Open at Near Shop", "Open group buy"]
+    names = {
+        q: [i["name"] for i in client.get(f"/api/v1/buys?{q}").json()["items"]]
+        for q in ("kind=keyboard", "show=mine", "show=coming")
+    }
+    assert names == {
+        "kind=keyboard": ["Board Three"],
+        "show=mine": ["GMK Invented R3"],
+        "show=coming": ["KAT Later"],
+    }
+    assert client.get("/api/v1/buys?show=nope").status_code == 404
+    url = f"/api/v1/buys/{one['id']}/rating"
+    bad = client.put(url, json={"rating": "bad", "seen": one["version"]}).json()
+    assert (bad["rating"], bad["version"], bad["mine"]) == ("bad", 8, False)
+    # A screen loaded before that change does not overwrite it.
+    stale = client.put(url, json={"rating": "good", "seen": one["version"]})
+    assert stale.status_code == 409 and stale.json()["current"] == 8
+    assert client.put(url, json={"rating": "", "seen": 8}).json()["rating"] == ""
+    assert client.put(url, json={"rating": "five", "seen": 9}).status_code == 400
+    gone = client.put("/api/v1/buys/999/rating", json={"rating": "good", "seen": 0})
+    assert gone.status_code == 404
+    assert client.put(
+        f"/api/v1/buys/{2**63}/rating", json={"rating": "", "seen": 0}
+    ).is_client_error
 
 
 def test_new_shows_judged_listings_and_only_web_links(phone):

@@ -109,14 +109,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     def today() -> dt.date:
         return dt.datetime.now(ZoneInfo(s.common.timezone)).date()
 
-    shows = {
-        "": "Open now",
-        "mine": "For you",
-        "coming": "Coming up",
-        "interest": "Interest checks",
-        "closing": "Closing soon",
-    }
-    kinds = {"": "All", "keyboard": "Keyboards", "keycap": "Keycaps"}
+    shows, kinds = groupbuys.SHOWS, groupbuys.KINDS
 
     @app.get("/", response_class=HTMLResponse)
     def buys(request: Request, show: str = "", conflict: int = 0, kind: str = ""):
@@ -149,6 +142,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             kinds=kinds,
             show=show,
             shows=shows,
+            nothing=groupbuys.nothing(show, kind),
             notices=notices,
         )
 
