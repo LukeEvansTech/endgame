@@ -1,0 +1,190 @@
+"""What a sweep marks, and when: the order of its steps, a mail or a tracker that fails, and two
+edits of the likes at once. The shops, the model and the mail are stubbed; every record is made up.
+"""
+
+import datetime as dt
+
+import pytest
+from endgame import groupbuys, sweep
+from endgame.web import create_app
+from fastapi.testclient import TestClient
+from fieldkit import runs
+from test_app import BASE, TODAY, buy, env, item, subject
+
+__all__ = ["env"]  # the fixture, used by name
+WEEKLY = sweep.heartbeat  # which that fixture turns off
+
+
+def mailed(db):
+    return [
+        r["key"] for r in db.all("SELECT key FROM listings WHERE mailed IS NOT NULL ORDER BY key")
+    ]
+
+
+def test_the_mail_goes_before_anything_is_marked_and_a_crash_in_it_loses_nothing(env, monkeypatch):
+    s, db, state = env
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sweep.run(db, s)
+    state["shop"].append(item("3"))
+    state["buys"].append(buy("new", "GMK Fresh", 25))
+    working, at_send = sweep.mail.send, []
+
+    def crash(*_args):
+        at_send.append((mailed(db), sweep.seen.fresh(db, "Shop", ["3"])))
+        raise OSError("connection reset")
+
+    monkeypatch.setattr(sweep.mail, "send", crash)
+    run_id = sweep.run(db, s)
+    assert at_send == [([], ["3"])]
+    row = db.one("SELECT status, error FROM runs WHERE id = ?", run_id)
+    assert tuple(row) == ("failed", "OSError")
+    assert mailed(db) == [] and sweep.seen.fresh(db, "Shop", ["3"]) == ["3"]
+    assert db.one("SELECT announced FROM buys WHERE key = 'new'")["announced"] is None
+    monkeypatch.setattr(sweep.mail, "send", working)
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 new group buy, 0 for you, 1 other new"]
+    assert mailed(db) == ["3"] and sweep.seen.fresh(db, "Shop", ["3"]) == []
+
+
+def test_picks_come_best_first_and_a_burst_past_the_mails_room_is_told_once(env):
+    s, db, state = env
+    sweep.run(db, s)
+    state["shop"] += [item("p2", "Close one"), item("p3", "Best one")]
+    state["like"] = {"Close one": (2, "close"), "Best one": (3, "best")}
+    state["shop"] += [item(f"r{n:02d}", f"Other {n:02d}") for n in range(sweep.MAX_REST + 3)]
+    sweep.run(db, s)
+    text = state["text"]
+    assert text.index("Best one") < text.index("Close one") < text.index("Other 00")
+    assert "3 more new on the New page." in text and "Other 40" not in text
+    # The three are not marked as mailed, and are not new again: the mail said where they are.
+    assert len(mailed(db)) == 2 + sweep.MAX_REST and "r40" not in mailed(db)
+    sweep.run(db, s)
+    assert len(state["sent"]) == 1
+    page = TestClient(create_app(s, db), base_url=BASE).get("/new").text
+    assert "Other 42" in page
+
+
+def test_a_shop_first_read_beside_a_failed_mail_is_still_only_a_baseline(env, monkeypatch):
+    s, db, state = env
+    sweep.run(db, s)
+    state["shop"].append(item("3"))
+    state["mail"] = "failed: SMTPConnectError"
+    old, second = sweep.sources.jobs({}), [item("a"), item("b")]
+    monkeypatch.setattr(sweep.sources, "jobs", lambda _: old + [("New Shop", lambda: list(second))])
+    sweep.run(db, s)
+    second.append(item("c"))
+    state["mail"] = "sent"
+    sweep.run(db, s)
+    # Its first read was kept, though the mail failed: only what came after it is new.
+    assert subject(state) == ["Endgame: 0 for you, 2 other new"]
+    assert mailed(db) == ["3", "c"]
+
+
+def test_the_quiet_week_mail_goes_on_a_monday_once_and_again_after_a_failure(env, monkeypatch):
+    s, db, state = env
+    sent = []
+    monkeypatch.setattr(sweep, "send", lambda *_: sent.append(1) or state["mail"])
+
+    def on(day):
+        class Day(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromisoformat(day).replace(tzinfo=tz)
+
+        monkeypatch.setattr(sweep.dt, "datetime", Day)
+        return WEEKLY(db, s)
+
+    assert on("2026-01-04T07:00") == "nothing new" and not sent  # a Sunday
+    state["mail"] = "failed: SMTPConnectError"
+    assert on("2026-01-05T07:00").startswith("failed")
+    state["mail"] = "sent"
+    assert on("2026-01-05T08:00") == "nothing new" and len(sent) == 2
+    assert on("2026-01-05T09:00") == "nothing new" and len(sent) == 2
+    assert on("2026-01-12T07:00") == "nothing new" and len(sent) == 3
+
+
+def test_a_failed_mail_leaves_a_deadline_reminder_owed(env):
+    s, db, state = env
+    state["buys"] = [buy("w", "GMK Wanted", 5)]
+    sweep.run(db, s)
+    groupbuys.rate(db, db.one("SELECT id FROM buys")["id"], "good")
+    state["mail"] = "failed: SMTPConnectError"
+    sweep.run(db, s)
+    assert db.one("SELECT called FROM buys")["called"] is None
+    state["mail"] = "sent"
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 closing soon"]
+    assert db.one("SELECT called FROM buys")["called"] == "soon"
+
+
+def test_a_tracker_that_fails_holds_back_only_its_own_buys(env, monkeypatch):
+    s, db, state = env
+    boards = [buy("b", "Example Board", 30)]
+
+    def keyboards(_today):
+        if not boards:
+            raise TimeoutError("tracker down")
+        return boards
+
+    monkeypatch.setattr(
+        groupbuys,
+        "trackers",
+        lambda _: {groupbuys.SOURCE: groupbuys.read, groupbuys.KEYBOARDS: keyboards},
+    )
+    state["buys"] = [buy("w", "GMK Wanted", 30)]
+    sweep.run(db, s)
+    groupbuys.rate(db, db.one("SELECT id FROM buys WHERE key = 'w'")["id"], "good")
+    # The keyset list is down on the day its reminder is due; the shop and the boards are not.
+    db.run("UPDATE buys SET ends = ? WHERE key = 'w'", buy("w", "", 1)["ends"])
+    state["buys"] = None
+    state["shop"].append(item("3"))
+    boards.append(buy("n", "New Board", 20))
+    run_id = sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 new group buy, 0 for you, 1 other new"]
+    assert "New Board" in state["html"] and "GMK Wanted" not in state["html"]
+    assert "KeycapLendar: FAILED (TimeoutError)" in runs.coverage(db, run_id)
+    kept = db.one("SELECT called, gone FROM buys WHERE key = 'w'")
+    assert tuple(kept) == (None, 0)
+    names = [b["name"] for b in groupbuys.find(db, TODAY, s.regions)]
+    assert names == ["GMK Wanted", "New Board", "Example Board"]  # its last list stays on the page
+    # Both down: the shops alone make the mail, and nothing on the page is lost.
+    boards.clear()
+    state["shop"].append(item("4"))
+    sweep.run(db, s)
+    assert subject(state)[1:] == ["Endgame: 0 for you, 1 other new"]
+    assert len(groupbuys.find(db, TODAY, s.regions)) == 3
+    state["buys"] = [buy("w", "GMK Wanted", 1)]
+    sweep.run(db, s)
+    assert subject(state)[2:] == ["Endgame: 1 closing soon"]  # still owed, so it goes now
+
+
+def test_an_edit_of_the_likes_from_an_old_page_is_refused_and_handed_back(env):
+    s, db, _ = env
+    db.put(sweep.LIKES, {"notes": "GMK sets", "never": ["Deskmat"], "kept": 1})
+    client = TestClient(create_app(s, db), base_url=BASE, headers={"accept": "text/html"})
+    was = sweep.likes_version(db.get(sweep.LIKES, {}))
+    assert was in client.get("/likes").text
+    # A save that changes one field leaves the other, and any key it does not know, as stored.
+    assert sweep.save_likes(db, was, "GMK sets\r\nand SA", "deskmat")
+    stored = {"notes": "GMK sets\nand SA", "never": ["Deskmat"], "kept": 1}
+    assert db.get(sweep.LIKES, {}) == stored
+    late = client.post("/likes", data={"was": was, "notes": "My late words", "never": "cable"})
+    assert late.status_code == 409 and db.get(sweep.LIKES, {}) == stored
+    assert "Your edits were not saved because Likes changed elsewhere." in late.text
+    # Both are on the page: what was typed, to copy, and what is stored now, with its version.
+    for words in ("My late words", "cable", "and SA", sweep.likes_version(stored)):
+        assert words in late.text
+    # Saving what is already there is no change, so another open page is still current.
+    now = sweep.likes_version(stored)
+    assert sweep.save_likes(db, now, "GMK sets\nand SA", "deskmat")
+    assert sweep.likes_version(db.get(sweep.LIKES, {})) == now
+    assert sweep.save_likes(db, now, "", "")
+    assert sweep.likes(db) == {"notes": "", "never": []}
+
+
+@pytest.mark.parametrize("never", ["a\nb, A ,, ", "a,b,a"])
+def test_never_words_are_kept_as_a_list_however_they_are_typed(env, never):
+    _, db, _ = env
+    assert sweep.save_likes(db, sweep.likes_version({}), "", never)
+    assert set(sweep.likes(db)["never"]) == {"a", "b"}
