@@ -1,6 +1,6 @@
 """The model's part: how much Luke would want one new listing. The answer goes through the
 cache, so a re-run does not pay twice. A listing the model did not answer for is still shown,
-unranked: nothing here needs hiding, only sorting."""
+unranked, and asked about again by later sweeps: nothing here needs hiding, only sorting."""
 
 from __future__ import annotations
 

@@ -138,7 +138,7 @@ def test_the_largest_combined_digest_keeps_its_last_buy_and_both_links(
     groupbuys.store(db, [baseline, *buys], TODAY.isoformat())
     monkeypatch.setattr(sweep.sources, "jobs", lambda _: [])
     monkeypatch.setattr(sweep, "read_buys", lambda *_: {(groupbuys.SOURCE, b["key"]) for b in buys})
-    monkeypatch.setattr(sweep, "rank", lambda *_: (rows[:20], rows[20:]))
+    monkeypatch.setattr(sweep, "rank", lambda *_: (rows[:20], rows[20:], 0))
     sweep.run(db, s)
     html, text = sent[0][5:7]
     assert "Compact view · 100 items" in html and len(html.encode()) <= sweep.mail.CLIPPED

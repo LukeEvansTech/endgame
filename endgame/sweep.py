@@ -95,30 +95,42 @@ def store(db: DB, items: list[collect.Item]) -> None:
         )
 
 
-def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list[dict]]:
-    """Sort this sweep's new listings into (picks, rest), each a list of listing rows."""
+def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list[dict], int]:
+    """Sort this sweep's new listings into (picks, rest), each a list of listing rows, then ask
+    again about earlier ones shown without a verdict. Last, the asks the cap has left."""
     c = s.common
     model = LLM(c.llm_url, c.llm_key, c.llm_model)
     mine, owned = likes(db), collection.owned(db)
+    asks = s.judge_cap if model.on else 0
     picks: list[dict] = []
     rest: list[dict] = []
-    asked = 0
-    for i in new:
-        r = dict(db.one("SELECT * FROM listings WHERE source = ? AND key = ?", i.source, i.key))
+    find = "SELECT * FROM listings WHERE source = ? AND key = ?"
+    rows = [dict(db.one(find, i.source, i.key)) for i in new]
+    ids = {r["id"] for r in rows}
+    # Shown unranked, since the model failed or the cap was spent: no liking and no reason. Asked
+    # about while New shows them, the longest since last asked first, so none blocks the others.
+    owed = db.all(
+        "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0 AND liked = 0"
+        " AND reason = '' AND first_seen >= datetime('now', '-30 days') ORDER BY judged, id"
+    )
+    for r in rows + [dict(r) for r in owed if r["id"] not in ids]:
+        tags = json.loads(r["tags"])
         # Hidden for good once the sweep succeeds: a Never word removed later applies to
         # listings from then on, since an old one would be shown without a verdict.
-        if unwanted(i.name, i.tags, mine["never"]):
+        if unwanted(r["name"], tags, mine["never"]):
             db.run("UPDATE listings SET dropped = 1, judged = ? WHERE id = ?", runs.now(), r["id"])
             continue
+        if r["id"] not in ids and asks <= 0:
+            continue
         if not (r["photo"] and (s.img_dir / r["photo"]).is_file()):  # a kept file can be gone
-            r["photo"] = images.download(i.image, s.img_dir, referer=i.url)
+            r["photo"] = images.download(r["image"], s.img_dir, referer=r["url"])
         got = None
-        if model.on and asked < s.judge_cap:  # past the cap a listing is shown unranked
-            asked += 1
+        if asks > 0:
+            asks -= 1
             jpeg = None
             if r["photo"]:
                 jpeg = images.as_jpeg((s.img_dir / r["photo"]).read_bytes(), 768)
-            told = {"name": i.name, "shop": i.source, "tags": i.tags, "price": i.price}
+            told = {"name": r["name"], "shop": r["source"], "tags": tags, "price": r["price"]}
             got = judge.listing(db, model, owned, mine["notes"], told, jpeg)
         r["liked"], r["reason"] = got or (0, "")
         db.run(
@@ -130,9 +142,10 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
             runs.now(),
             r["id"],
         )
-        (picks if r["liked"] >= 2 else rest).append(r)
+        if r["id"] in ids:
+            (picks if r["liked"] >= 2 else rest).append(r)
     log.info("ranked %s new, model calls %s", len(new), model.usage.calls)
-    return sorted(picks, key=lambda r: -r["liked"]), rest
+    return sorted(picks, key=lambda r: -r["liked"]), rest, asks
 
 
 def read_buys(
@@ -355,13 +368,10 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             fresh = set(seen.fresh(db, got.name, [i.key for i in got.items]))
             new += got.items[:sample] if sample else [i for i in got.items if i.key in fresh]
             read[got.name] = [i.key for i in got.items]
-        picks, rest = rank(db, s, new)
+        picks, rest, asks = rank(db, s, new)
         new_buys: list[dict] = []
         closing: list[dict] = []
-        # The shops asked the model once for each listing no Never word hid, up to the cap.
-        if not sample and (
-            trackers := read_buys(db, s, run_id, s.judge_cap - len(picks) - len(rest), catalogs)
-        ):
+        if not sample and (trackers := read_buys(db, s, run_id, asks, catalogs)):
             today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
             new_buys, closing = groupbuys.due(db, today, s.regions)
             new_buys = [b for b in new_buys if (b["source"], b["key"]) in trackers]
