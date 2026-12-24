@@ -3,6 +3,7 @@ phone app decodes copies of the same files. Every name, shop and price here is m
 
 ``ENDGAME_WRITE_FIXTURES=1 python -m pytest tests/test_phone.py`` writes them again."""
 
+import base64
 import datetime as dt
 import json
 import os
@@ -12,10 +13,12 @@ import pytest
 from endgame import __main__ as cli
 from endgame import collection, config, groupbuys
 from endgame import phone as api_module
+from endgame import sweep
 from endgame.db import open_db
 from endgame.web import create_app
 from fastapi.testclient import TestClient
 from fieldkit import runs
+from test_app import jpeg
 
 FIXTURES = Path(__file__).parent / "fixtures" / "phone"
 SEEN = "2026-01-02T07:00:00Z"  # stands in for a listing's first sight, which moves with the day
@@ -315,6 +318,40 @@ def test_a_piece_is_given_a_state_from_the_phone_that_a_reload_keeps(phone):
     back = {"state": "group buy: in production", "seen": sold.json()["version"]}
     assert client.put("/api/v1/collection/K2/state", json=back).status_code == 200
     assert client.put(url, json={"state": "sold", "seen": True}).status_code == 422
+
+
+def test_a_piece_is_given_a_photo_from_the_phone(phone):
+    client, db = phone
+    url = "/api/v1/collection/K2/photo"
+    given = client.put(url, json={"image": base64.b64encode(jpeg()).decode()})
+    assert given.status_code == 200 and given.json()["id"] == "K2"
+    photo = given.json()["photo"]
+    assert client.get(photo).headers["content-type"] == "image/jpeg"
+    for bad in ("not base64!", base64.b64encode(b"not a photo").decode()):
+        refused = client.put(url, json={"image": bad})
+        assert (refused.status_code, refused.json()["error"]) == (400, "That is not a photo.")
+    assert client.put(url, json={"image": "A" * 33_333_340}).status_code == 413
+    assert client.get("/api/v1/collection/K2").json()["photo"] == photo
+    missing = client.put("/api/v1/collection/K9/photo", json={"image": ""})
+    assert missing.status_code == 404
+    collection.replace(db, RECORDS)  # a load of the dataset keeps it
+    assert client.get("/api/v1/collection/K2").json()["photo"] == photo
+
+
+def test_the_likes_are_edited_on_the_phone_and_a_stale_edit_is_handed_the_newer_form(phone):
+    client, db = phone
+    db.put(sweep.LIKES, {"notes": "GMK sets", "never": ["deskmat", "cable"]})
+    form = client.get("/api/v1/likes").json()
+    same("likes", form)
+    assert [f["value"] for f in form["groups"][0]["fields"]] == ["GMK sets", "deskmat, cable"]
+    saved = client.put("/api/v1/likes", json={"seen": form["seen"], "notes": "SA too"})
+    assert saved.json() == {"message": sweep.SAVED}
+    assert sweep.likes(db) == {"notes": "SA too", "never": []}  # a field left out was emptied
+    stale = client.put("/api/v1/likes", json={"seen": form["seen"], "notes": "late"})
+    assert stale.status_code == 409 and "changed elsewhere" in stale.json()["error"]
+    assert stale.json()["form"] == client.get("/api/v1/likes").json()
+    assert sweep.likes(db)["notes"] == "SA too"
+    assert client.put("/api/v1/likes", json={"notes": "no version"}).status_code == 422
 
 
 def test_a_tile_has_a_short_badge_and_the_piece_screen_the_whole_state(phone):

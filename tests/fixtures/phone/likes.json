@@ -1,0 +1,25 @@
+{
+  "title": "Likes",
+  "groups": [
+    {
+      "fields": [
+        {
+          "name": "notes",
+          "label": "Notes for the judge",
+          "kind": "long",
+          "value": "GMK sets",
+          "help": "What you buy and what you do not. New listings are ranked against these."
+        },
+        {
+          "name": "never",
+          "label": "Never",
+          "kind": "long",
+          "value": "deskmat, cable",
+          "help": "Words that hide a listing when its title or tags carry one, separated by commas."
+        }
+      ]
+    }
+  ],
+  "submit_label": "Save",
+  "seen": "b0588d61eb6ffd99"
+}

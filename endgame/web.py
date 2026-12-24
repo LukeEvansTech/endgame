@@ -23,11 +23,9 @@ from .db import open_db
 SHELF_FILTERS = ("show", "category", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
-PHOTO_UPLOAD = 25_000_000
 PHOTOS = threading.Lock()
 
 
-SAVED = "Saved. The next sweep ranks new listings against these."
 TABS = [
     ("buys", "Group buys", "/"),
     ("shelf", "Collection", "/collection"),
@@ -305,7 +303,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             notices=(
                 [("bad", "Your edits were not saved because Likes changed elsewhere.")]
                 if draft is not None
-                else ([("ok", SAVED)] if saved else [])
+                else ([("ok", sweep.SAVED)] if saved else [])
             ),
             status_code=409 if draft is not None else 200,
             draft=draft,
@@ -362,8 +360,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             if pages.browser_form(request):
                 raise HTTPException(400, "no file")
             raise HTTPException(404)
-        raw = await file.read(PHOTO_UPLOAD + 1)
-        if len(raw) > PHOTO_UPLOAD:
+        raw = await file.read(phone.PHOTO_UPLOAD + 1)
+        if len(raw) > phone.PHOTO_UPLOAD:
             raise HTTPException(413, "file too large")
         try:
             collection.set_photo(db, item_id, images.store(raw, s.img_dir, 1600))
