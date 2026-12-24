@@ -1,17 +1,19 @@
-"""The phone's JSON under /api/v1: what the pages show, in the pages' words. It writes two
-things: a piece's state, and fieldkit's own, a phone adding or removing itself for alerts
+"""The phone's JSON under /api/v1: what the pages show, in the pages' words. It writes three
+things: a piece's state, the verdict on a group buy, and fieldkit's own, a phone adding or removing itself for alerts
 (``/api/v1/devices/{token}``). Sign-in is the gateway's, as for the pages. Photos are the pages' own ``/img/<name>``,
 sent as paths on this server."""
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from fastapi import Body, FastAPI, Request
-from fieldkit import api, scheduler
+from fastapi import Body, FastAPI, Path, Request
+from fieldkit import api, scheduler, verdict
 from fieldkit.db import DB
 
-from . import collection
+from . import collection, groupbuys
 from .config import Settings
 
 NEW_GROUPS = {"picks": "For you", "other": "Other new listings"}
@@ -103,6 +105,28 @@ def listing(r: Any) -> dict[str, Any]:
     }
 
 
+def group_buy(b: dict) -> dict[str, Any]:
+    """A buy as ``groupbuys.shape`` gives it, in the words of its cell on the page."""
+    kind = "Keyboard" if b["kind"] == "keyboard" else "Keycaps"
+    links = {url: word for word, url in b["links"]}
+    if b["kind"] == "keyboard":  # the page links each of a board's shops by name
+        links = {v["url"]: f"Open at {v['name']}" for v in b["vendors"] if v["url"]} | links
+    return {
+        "id": b["id"],
+        "name": b["name"],
+        # The date a countdown runs to, which the page prints beside it.
+        "when": b["when"] if b["ends"] in b["when"] else f"{b['when']} · {b['ends']}",
+        "mine": b["mine"],
+        "line": " · ".join(x for x in (kind, b["designer"]) if x),
+        "shops": ", ".join(v["name"] for v in b["vendors"]),
+        "reason": b["reason"],
+        "photo": photo(b["photo"]),
+        "links": [{"label": word, "url": url} for url, word in links.items()],
+        "rating": b["vote"] or "",
+        "version": b["vote_rev"],
+    }
+
+
 def choices(first: str, values: list[tuple[str, str]]) -> list[dict[str, str]]:
     return [{"value": v, "word": w} for v, w in [("", first), *values]]
 
@@ -119,6 +143,42 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         delivered=delivered,
         common=s.common,
     )
+
+    def today() -> dt.date:
+        return dt.datetime.now(ZoneInfo(s.common.timezone)).date()
+
+    @app.get("/api/v1/buys")
+    def buys(show: str = "", kind: str = "") -> dict[str, Any]:
+        """The home page: group buys, the soonest deadline first."""
+        if show not in groupbuys.SHOWS or kind not in groupbuys.KINDS:
+            raise api.Problem(404, "No such list of group buys.")
+        found = groupbuys.find(db, today(), s.regions, show)
+        return {
+            "filters": {
+                "show": [{"value": v, "word": w} for v, w in groupbuys.SHOWS.items()],
+                "kind": [{"value": v, "word": w} for v, w in groupbuys.KINDS.items()],
+            },
+            "empty": empty("No group buys here", groupbuys.nothing(show, kind)),
+            "items": [group_buy(b) for b in found if not kind or b["kind"] == kind],
+        }
+
+    @app.put("/api/v1/buys/{buy_id}/rating")
+    def rate_buy(
+        buy_id: int = Path(lt=2**63), rating: str = Body(...), seen: int = Body(...)
+    ) -> dict[str, Any]:
+        """ "good", "bad" or "" for none; ``seen`` is the version the phone showed."""
+        try:
+            done = groupbuys.rate(db, buy_id, rating, seen)
+        except verdict.Stale as e:
+            raise api.Problem(
+                409, "This has changed since it was loaded. Reload it.", current=e.current
+            ) from e
+        except ValueError as e:
+            raise api.Problem(400, "That is not a rating a group buy can have.") from e
+        if done is None:
+            raise api.Problem(404, "Group buy not found.")
+        row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
+        return group_buy(groupbuys.shape(row, today(), s.regions))
 
     @app.get("/api/v1/shelf")
     def shelf(

@@ -35,6 +35,14 @@ UK, UK_SHOP, UK_SOURCE = "United Kingdom", "proto[Typist]", "Prototypist"
 UK_BUYS = "https://prototypist.net/collections/live-group-buys"
 OWN_PAGE = "Open group buy"  # the words on the link to a buy's own page
 RATE_PATH = "/rate"  # the buys a mail listed, each with Good and Bad
+SHOWS = {
+    "": "Open now",
+    "mine": "For you",
+    "coming": "Coming up",
+    "interest": "Interest checks",
+    "closing": "Closing soon",
+}
+KINDS = {"": "All", "keyboard": "Keyboards", "keycap": "Keycaps"}
 # shortcut: for links in mails sent before 2026-12-16; remove after 2027-01-15, with its route.
 MAIL_PATH = "/mail/want"
 
@@ -397,6 +405,17 @@ def find(db: DB, today: dt.date, regions: tuple[str, ...], show: str = "") -> li
             (b for b in out if not b["open"] and not b["interest"]), key=lambda b: b["launch"]
         )
     return [b for b in out if b["open"]]
+
+
+def nothing(show: str, kind: str) -> str:
+    """What a list with no buys on it says."""
+    if kind or show in ("interest", "closing"):
+        return "No matches for these filters. Try All or check back after the next sweep."
+    if show == "mine":
+        return "No group buy is for you yet. Rate one Good, or wait for the model to pick one."
+    if show == "coming":
+        return "No upcoming group buys have been announced."
+    return "No group buys are open yet. The calendar updates with each sweep."
 
 
 def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], list[dict]]:
