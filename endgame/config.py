@@ -14,7 +14,8 @@ class Settings:
     common: Common
     # One sweep a day; the mail goes out at the end of a sweep that found something to show.
     schedule: str
-    # Most new listings judged in one sweep; the rest stay new for the next one.
+    # Most listings and group buys judged in one sweep; the rest are shown unranked at once and
+    # judged by a later sweep.
     judge_cap: int
     # Where he orders from, nearest first: a group buy's shops are listed in this order.
     regions: tuple[str, ...]
