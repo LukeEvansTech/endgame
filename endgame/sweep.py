@@ -363,7 +363,8 @@ def nudge(db: DB, s: Settings, buys: list[dict]) -> None:
             collapse=f"buy-{b['id']}",  # the last day's takes the place of the week's
         )
         log.info("favourite alert: %s", pushed)
-        if pushed == "sent":
+        # A phone may have taken what a channel refused: it arrived, so it is not sent again.
+        if getattr(pushed, "took", pushed == "sent"):
             db.run("UPDATE buys SET nudged = ? WHERE id = ?", groupbuys.stage(b), b["id"])
 
 
