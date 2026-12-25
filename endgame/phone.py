@@ -127,6 +127,7 @@ def group_buy(b: dict) -> dict[str, Any]:
         "links": [{"label": word, "url": url} for url, word in links.items()],
         "rating": b["vote"] or "",
         "version": b["vote_rev"],
+        "fav": bool(b["fav"]),
     }
 
 
@@ -179,6 +180,16 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         except ValueError as e:
             raise api.Problem(400, "That is not a rating a group buy can have.") from e
         if done is None:
+            raise api.Problem(404, "Group buy not found.")
+        row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
+        return group_buy(groupbuys.shape(row, today(), s.regions))
+
+    @app.put("/api/v1/buys/{buy_id}/fav")
+    def favourite_buy(
+        buy_id: int = Path(lt=2**63), on: bool = Body(..., embed=True)
+    ) -> dict[str, Any]:
+        """A favourite is reminded of before it closes."""
+        if not groupbuys.favourite(db, buy_id, on):
             raise api.Problem(404, "Group buy not found.")
         row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
         return group_buy(groupbuys.shape(row, today(), s.regions))

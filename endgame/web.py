@@ -10,7 +10,9 @@ from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, Form, HTTPException
+from fastapi import Path as InPath
+from fastapi import Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from fieldkit import design, guard, images, mail, metrics, pages, runs, scheduler, verdict
@@ -69,6 +71,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             ),
             "/likes": ("Back to Likes", "/likes"),
             "/buy/{buy_id}/want": ("Open Group buys", "/"),
+            "/buy/{buy_id}/fav": ("Open Group buys", "/"),
         },
     )
 
@@ -166,6 +169,19 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                     )
             except verdict.Stale:
                 return RedirectResponse(pages.href("/", show=show, kind=kind, conflict=buy_id), 303)
+        raise pages.not_found("Group buy not found", "Open Group buys", "/")
+
+    @app.post("/buy/{buy_id}/fav")
+    def buy_fav(
+        buy_id: int = InPath(lt=2**63),
+        fav: str = Form(""),
+        back: str = Form(""),
+        kind: str = Form(""),
+    ):
+        show = back if back in shows else ""
+        kind = kind if kind in kinds else ""
+        if fav in ("on", "off") and groupbuys.favourite(db, buy_id, fav == "on"):
+            return RedirectResponse(pages.href("/", show=show, kind=kind) + f"#buy-{buy_id}", 303)
         raise pages.not_found("Group buy not found", "Open Group buys", "/")
 
     def mail_want(fields: dict[str, str], undo: bool = False):

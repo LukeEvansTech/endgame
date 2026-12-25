@@ -10,6 +10,10 @@
         "word": "For you"
       },
       {
+        "value": "fav",
+        "word": "Favourites"
+      },
+      {
         "value": "coming",
         "word": "Coming up"
       },
@@ -62,7 +66,8 @@
         }
       ],
       "rating": "",
-      "version": 7
+      "version": 7,
+      "fav": true
     },
     {
       "id": 3,
@@ -84,7 +89,8 @@
         }
       ],
       "rating": "",
-      "version": 7
+      "version": 7,
+      "fav": false
     }
   ]
 }

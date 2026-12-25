@@ -38,6 +38,7 @@ RATE_PATH = "/rate"  # the buys a mail listed, each with Good and Bad
 SHOWS = {
     "": "Open now",
     "mine": "For you",
+    "fav": "Favourites",
     "coming": "Coming up",
     "interest": "Interest checks",
     "closing": "Closing soon",
@@ -300,7 +301,8 @@ def store(db: DB, buys: list[dict], today: str, source: str = SOURCE) -> int:
             " announced = CASE WHEN buys.interest AND NOT excluded.interest"
             " THEN excluded.announced ELSE buys.announced END,"
             # A moved deadline is owed its own reminders.
-            " called = CASE WHEN buys.ends = excluded.ends THEN buys.called END",
+            " called = CASE WHEN buys.ends = excluded.ends THEN buys.called END,"
+            " nudged = CASE WHEN buys.ends = excluded.ends THEN buys.nudged END",
             [
                 (source, b["key"], b["name"], b["designer"], b["launch"], b["ends"], b["url"])
                 + (b["image"], json.dumps(b["vendors"]), b["notes"], stamp, stamp)
@@ -396,6 +398,8 @@ def find(db: DB, today: dt.date, regions: tuple[str, ...], show: str = "") -> li
     ]
     if show == "mine":
         return [b for b in out if b["mine"]]
+    if show == "fav":  # open or not: a favourite that has not opened yet is still his
+        return [b for b in out if b["fav"]]
     if show == "interest":
         return [b for b in out if b["interest"]]
     if show == "closing":
@@ -413,6 +417,8 @@ def nothing(show: str, kind: str) -> str:
         return "No matches for these filters. Try All or check back after the next sweep."
     if show == "mine":
         return "No group buy is for you yet. Rate one Good, or wait for the model to pick one."
+    if show == "fav":
+        return "No favourites yet. Add one to be reminded before it closes."
     if show == "coming":
         return "No upcoming group buys have been announced."
     return "No group buys are open yet. The calendar updates with each sweep."
@@ -425,10 +431,27 @@ def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], l
     new = [b for b in everything if b["announced"] is None and b["vote"] != "bad"]
     closing = [
         b
-        for b in find(db, today, regions, "mine")
-        if b["days"] is not None and b["open"] and b["days"] <= SOON
+        for b in find(db, today, regions)
+        if (b["mine"] or b["fav"]) and b["days"] is not None and b["days"] <= SOON
     ]
     return new, closing
+
+
+def nudges(db: DB, today: dt.date, regions: tuple[str, ...]) -> list[dict]:
+    """His favourites closing within a week that are owed an alert at this stage."""
+    return [
+        b
+        for b in find(db, today, regions)
+        if b["fav"] and b["days"] is not None and b["days"] <= SOON
+        if b["nudged"] != stage(b) and b["nudged"] != "last"
+    ]
+
+
+def favourite(db: DB, buy_id: int, on: bool) -> bool:
+    """Makes a buy a favourite or not; False when there is no such buy. A set, never a toggle,
+    so a press sent twice changes nothing. One taken away and put back is owed no alert again."""
+    with db.tx() as c:
+        return c.execute("UPDATE buys SET fav = ? WHERE id = ?", (on, buy_id)).rowcount == 1
 
 
 def stage(buy: dict) -> str:

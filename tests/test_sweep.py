@@ -118,6 +118,89 @@ def test_a_failed_mail_leaves_a_deadline_reminder_owed(env):
     assert db.one("SELECT called FROM buys")["called"] == "soon"
 
 
+def test_a_favourite_is_alerted_a_week_and_a_day_before_it_closes_and_once_each(env, monkeypatch):
+    s, db, state = env
+    alerts, answer = [], ["failed: down"]
+    monkeypatch.setattr(
+        sweep.notify, "send", lambda *a, **k: alerts.append((a[1], a[2], k)) or answer[0]
+    )
+    state["buys"] = [buy("f", "GMK Favourite", 5), buy("o", "GMK Other", 5)]
+    sweep.run(db, s)
+    assert not alerts  # neither is a favourite
+    buy_id = db.one("SELECT id FROM buys WHERE key = 'f'")["id"]
+    assert groupbuys.favourite(db, buy_id, True) and not groupbuys.favourite(db, 999, True)
+    sweep.run(db, s)
+    assert db.one("SELECT nudged FROM buys WHERE key = 'f'")["nudged"] is None  # it failed: owed
+    answer[0] = "sent"
+    sweep.run(db, s)
+    sweep.run(db, s)
+    sweep.run(db, s, notify_on=False)
+    assert [a[:2] for a in alerts[1:]] == [
+        ("Closing soon: GMK Favourite", "5 days left · Near Shop, Far Shop")
+    ]
+    assert alerts[1][2]["open"] == "buys" and alerts[1][2]["collapse"] == f"buy-{buy_id}"
+    assert "GMK Favourite" in state["html"] and "GMK Other" not in state["html"]  # the mail too
+    state["buys"] = [buy("f", "GMK Favourite", 1), buy("o", "GMK Other", 1)]
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert [a[1] for a in alerts[2:]] == ["1 day left · Near Shop, Far Shop"]
+    names = [b["name"] for b in groupbuys.find(db, TODAY, s.regions, "fav")]
+    assert names == ["GMK Favourite"]
+    groupbuys.favourite(db, buy_id, False)
+    assert not groupbuys.find(db, TODAY, s.regions, "fav")
+
+
+def test_a_favourite_is_owed_again_when_its_deadline_moves_and_waits_for_its_tracker(
+    env, monkeypatch
+):
+    s, db, state = env
+    alerts = []
+
+    class Took(str):  # a channel refused and a phone took it: it arrived, so it is marked
+        took = True
+
+    monkeypatch.setattr(
+        sweep.notify, "send", lambda *a, **k: alerts.append(a[2]) or Took("failed: a channel")
+    )
+    state["buys"] = [buy("f", "GMK Favourite", 5)]
+    sweep.run(db, s)
+    groupbuys.favourite(db, db.one("SELECT id FROM buys")["id"], True)
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert len(alerts) == 1 and db.one("SELECT nudged FROM buys")["nudged"] == "soon"
+    state["buys"] = None  # its list is down on the day the deadline moved: nothing is said
+    db.run("UPDATE buys SET nudged = NULL")
+    sweep.run(db, s)
+    assert len(alerts) == 1
+    db.run("UPDATE buys SET nudged = 'soon'")
+    state["buys"] = [buy("f", "GMK Favourite", 6)]
+    sweep.run(db, s)
+    assert [a.split(" · ")[0] for a in alerts] == ["5 days left", "6 days left"]
+
+
+def test_a_favourite_is_set_from_the_page_and_listed_on_its_own(env):
+    s, db, _ = env
+    groupbuys.store(
+        db, [buy("f", "GMK Favourite", 20), buy("o", "GMK Other", 20)], TODAY.isoformat()
+    )
+    key = db.one("SELECT id FROM buys WHERE key = 'f'")["id"]
+    client = TestClient(create_app(s, db), base_url=BASE)
+    assert "No favourites yet" in client.get("/?show=fav").text
+    assert f'formaction="/buy/{key}/fav" name="fav" value="on"' in client.get("/").text
+    for _ in range(2):  # a set, so a second press of an old page changes nothing
+        went = client.post(f"/buy/{key}/fav", data={"fav": "on", "back": "fav"})
+        assert went.url.path == "/" and went.url.query == b"show=fav"
+        assert "GMK Favourite" in went.text and "GMK Other" not in went.text
+    assert f'formaction="/buy/{key}/fav" name="fav" value="off"' in went.text
+    client.post(f"/buy/{key}/fav", data={"fav": "off"})
+    assert db.one("SELECT fav FROM buys WHERE id = ?", key)["fav"] == 0
+    assert client.post(f"/buy/{key}/fav", data={"fav": "perhaps"}).status_code == 404
+    assert client.post("/buy/999/fav", data={"fav": "on"}).status_code == 404
+    assert client.post(f"/buy/{2**63}/fav", data={"fav": "on"}).is_client_error
+    cross = client.post(f"/buy/{key}/fav", data={"fav": "on"}, headers={"origin": "https://x.test"})
+    assert cross.status_code == 403 and db.one("SELECT fav FROM buys WHERE id = ?", key)["fav"] == 0
+
+
 def test_a_tracker_that_fails_holds_back_only_its_own_buys(env, monkeypatch):
     s, db, state = env
     boards = [buy("b", "Example Board", 30)]

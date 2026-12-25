@@ -106,6 +106,10 @@ def migrate(c: sqlite3.Connection) -> None:
     add_column(c, "buys", "vote", "TEXT")
     add_column(c, "buys", "voted", "TEXT")
     add_column(c, "buys", "vote_rev", "INTEGER NOT NULL DEFAULT 0")
+    # A favourite: a buy he means to join, apart from his verdict on it. nudged is the last
+    # deadline alert it was sent, 'soon' or 'last', as called is for the mail.
+    add_column(c, "buys", "fav", "INTEGER NOT NULL DEFAULT 0")
+    add_column(c, "buys", "nudged", "TEXT")
     # A row still at version 0 has not been carried over: his old word is copied once. Asked of
     # the rows, not of the column having just been added, so a start cut short is finished.
     c.execute(

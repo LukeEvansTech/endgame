@@ -344,6 +344,30 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     return result
 
 
+def nudge(db: DB, s: Settings, buys: list[dict]) -> None:
+    """One alert for each favourite at a deadline stage, marked only when it went."""
+    c = s.common
+    for b in buys:
+        title, body, button = notify.compose(
+            "Closing soon", b["name"], [b["when"], b["shops"]], "group buy"
+        )
+        pushed = notify.send(
+            c.apprise_urls,
+            title,
+            body,
+            c.link(f"/?show=fav#buy-{b['id']}"),
+            button,
+            db=db,
+            common=c,
+            open="buys",
+            collapse=f"buy-{b['id']}",  # the last day's takes the place of the week's
+        )
+        log.info("favourite alert: %s", pushed)
+        # A phone may have taken what a channel refused: it arrived, so it is not sent again.
+        if getattr(pushed, "took", pushed == "sent"):
+            db.run("UPDATE buys SET nudged = ? WHERE id = ?", groupbuys.stage(b), b["id"])
+
+
 def heartbeat(db: DB, s: Settings) -> str:
     """On a Monday with nothing to show, one short mail a week says the watch still runs."""
     day = dt.datetime.now(ZoneInfo(s.common.timezone))
@@ -393,6 +417,9 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             new_buys, closing = groupbuys.due(db, today, s.regions)
             new_buys = [b for b in new_buys if (b["source"], b["key"]) in trackers]
             closing = [b for b in closing if (b["source"], b["key"]) in trackers]
+            if notify_on:  # not behind the mail: an alert is owed whether or not one went
+                owed = groupbuys.nudges(db, today, s.regions)
+                nudge(db, s, [b for b in owed if (b["source"], b["key"]) in trackers])
         call = bool(new_buys) or groupbuys.uncalled(closing)
         # One mail carries only so many; the others are on the New page, and are not marked
         # as mailed.
