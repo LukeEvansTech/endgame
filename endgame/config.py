@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 
 from fieldkit import guard
@@ -21,6 +22,8 @@ class Settings:
     regions: tuple[str, ...]
     # Hostnames the pages answer to: ENDGAME_ALLOWED_HOSTS and the public URL; None accepts any.
     hosts: frozenset[str] | None
+    # The address ``serve`` listens on. The Dockerfile sets it, so the container is reachable.
+    bind_address: str
 
     @property
     def watch_on(self) -> bool:
@@ -31,6 +34,17 @@ class Settings:
     @property
     def img_dir(self) -> Path:
         return self.common.data_dir / "img"
+
+
+def _bind_address() -> str:
+    """``ENDGAME_BIND_ADDRESS``, by default this machine only. A value that is not an IP address
+    stops the app at start-up."""
+    raw = env_str("ENDGAME_BIND_ADDRESS", "127.0.0.1")
+    try:
+        ip_address(raw)
+    except ValueError:
+        raise ValueError(f"ENDGAME_BIND_ADDRESS is not an IP address: {raw}") from None
+    return raw
 
 
 def load() -> Settings:
@@ -45,6 +59,7 @@ def load() -> Settings:
             if r.strip()
         ),
         hosts=guard.allowed_hosts(env_str("ENDGAME_ALLOWED_HOSTS"), common.public_url),
+        bind_address=_bind_address(),
     )
     s.img_dir.mkdir(parents=True, exist_ok=True)
     return s
