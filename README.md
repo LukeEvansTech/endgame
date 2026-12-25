@@ -7,6 +7,7 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
   Interest checks have their own list. Rate a board there and the rating follows it into
   the sale. Mail announces new buys and reminds me a week and a day before my picks close.
   Its button opens the same buys in the phone app or browser to rate.
+  A buy marked Favourite also sends an alert to the phone a week and a day before it closes.
 - **Collection** and **On order**: what I own, what I paid, who from, and the orders and group
   buys still to arrive. The records are built outside the app and loaded as one file; they live
   in the app's database, never in this repository. A piece's state (received, lost and so on) is

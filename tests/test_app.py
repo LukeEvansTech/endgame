@@ -559,6 +559,28 @@ def test_the_list_is_parsed_to_open_and_coming_buys_with_web_links_only():
         raise AssertionError(bad)
 
 
+def test_a_favourite_is_set_from_the_page_and_listed_on_its_own(env):
+    s, db, _ = env
+    groupbuys.store(
+        db, [buy("f", "GMK Favourite", 20), buy("o", "GMK Other", 20)], TODAY.isoformat()
+    )
+    key = db.one("SELECT id FROM buys WHERE key = 'f'")["id"]
+    client = TestClient(create_app(s, db), base_url=BASE)
+    assert "No favourites yet" in client.get("/?show=fav").text
+    assert f'formaction="/buy/{key}/fav" name="fav" value="on"' in client.get("/").text
+    for _ in range(2):  # a set, so a second press of an old page changes nothing
+        went = client.post(f"/buy/{key}/fav", data={"fav": "on", "back": "fav"})
+        assert went.url.path == "/" and went.url.query == b"show=fav"
+        assert "GMK Favourite" in went.text and "GMK Other" not in went.text
+    assert f'formaction="/buy/{key}/fav" name="fav" value="off"' in went.text
+    client.post(f"/buy/{key}/fav", data={"fav": "off"})
+    assert db.one("SELECT fav FROM buys WHERE id = ?", key)["fav"] == 0
+    assert client.post(f"/buy/{key}/fav", data={"fav": "perhaps"}).status_code == 404
+    assert client.post("/buy/999/fav", data={"fav": "on"}).status_code == 404
+    cross = client.post(f"/buy/{key}/fav", data={"fav": "on"}, headers={"origin": "https://x.test"})
+    assert cross.status_code == 403 and db.one("SELECT fav FROM buys WHERE id = ?", key)["fav"] == 0
+
+
 def test_newer_rating_survives_old_tabs_and_unversioned_pages(env):
     s, db, _ = env
     groupbuys.store(db, [buy("late", "GMK Late", 20)], TODAY.isoformat())

@@ -168,7 +168,9 @@ def test_group_buys_read_and_are_rated_as_on_the_home_page(phone, monkeypatch):
     board["vendors"] = [far | {"url": "https://ic.example/one"}, near | {"region": "Europe"}]
     groupbuys.store(db, [board | {"designer": ""}], "2026-01-02", groupbuys.KEYBOARDS)
     db.run("UPDATE buys SET vote_rev = 7, first_seen = '2026-01-02 07:00:00'")
-    db.run("UPDATE buys SET liked = 3, reason = 'a GMK set', photo = 'b.jpg' WHERE key = 'one'")
+    db.run(
+        "UPDATE buys SET liked = 3, reason = 'a GMK set', photo = 'b.jpg', fav = 1 WHERE key = 'one'"
+    )
     page = client.get("/api/v1/buys").json()
     same("buys", page)
     one, undated = page["items"]
@@ -202,6 +204,14 @@ def test_group_buys_read_and_are_rated_as_on_the_home_page(phone, monkeypatch):
     assert client.put(url, json={"rating": "five", "seen": 9}).status_code == 400
     gone = client.put("/api/v1/buys/999/rating", json={"rating": "good", "seen": 0})
     assert gone.status_code == 404
+    fav = f"/api/v1/buys/{one['id']}/fav"
+    listed = client.get("/api/v1/buys?show=fav").json()["items"]
+    assert one["fav"] and not undated["fav"] and [b["name"] for b in listed] == ["GMK Invented R3"]
+    assert not client.put(fav, json={"on": False}).json()["fav"]
+    assert not client.put(fav, json={"on": False}).json()["fav"]  # a set, not a toggle
+    assert client.put(fav, json={"on": True}).json()["fav"]
+    assert client.put("/api/v1/buys/999/fav", json={"on": True}).status_code == 404
+    assert client.put(fav, json={"on": "perhaps"}).is_client_error
     assert client.put(
         f"/api/v1/buys/{2**63}/rating", json={"rating": "", "seen": 0}
     ).is_client_error
