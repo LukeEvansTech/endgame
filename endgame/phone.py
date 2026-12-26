@@ -166,6 +166,19 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
             "items": [group_buy(b) for b in found if not kind or b["kind"] == kind],
         }
 
+    @app.get("/api/v1/buys/{buy_id}")
+    def one_buy(buy_id: int = Path(lt=2**63)) -> dict[str, Any]:
+        """Recheck a detail even when the buy no longer matches the list filters."""
+        row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
+        if row is None:
+            raise api.Problem(404, "Group buy not found.")
+        day = today()
+        if row["ends"] and row["ends"] < day.isoformat():
+            raise api.Problem(410, f"This group buy closed on {row['ends']}.")
+        if row["gone"] or not groupbuys.listed(row, day.isoformat()):
+            raise api.Problem(410, "This group buy is no longer listed.")
+        return group_buy(groupbuys.shape(row, day, s.regions))
+
     @app.put("/api/v1/buys/{buy_id}/rating")
     def rate_buy(
         buy_id: int = Path(lt=2**63), rating: str = Body(...), seen: int = Body(...)
@@ -199,7 +212,7 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         show: str = "", category: str = "", vendor: str = "", q: str = "", hide: str = ""
     ) -> dict:
         everything = collection.find(db)
-        items = collection.find(db, show, category, vendor, q.strip(), hide)
+        items = collection.select(everything, show, category, vendor, q.strip(), hide)
         figure, note = total(items)
         filtered = bool(show or category or vendor or q.strip())
         nothing = NO_MATCH if filtered else ("No pieces", "")
@@ -237,16 +250,19 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         hide: str = "",
     ) -> dict[str, Any]:
         page = api.page_number(request)
-        items = collection.find(db, show, category, vendor, q.strip(), hide)
         start = (page - 1) * api.PER_PAGE
-        return api.paged([piece(i) for i in items[start : start + api.PER_PAGE]], page, len(items))
+        if not (show or category or vendor or q.strip() or hide):
+            rows, count = collection.page(db, start, api.PER_PAGE)
+        else:
+            items = collection.find(db, show, category, vendor, q.strip(), hide)
+            rows, count = items[start : start + api.PER_PAGE], len(items)
+        return api.paged([piece(i) for i in rows], page, count)
 
     @app.get("/api/v1/collection/{piece_id}")
     def one_piece(piece_id: str) -> dict[str, Any]:
-        found = [i for i in collection.find(db) if i["id"] == piece_id]
-        if not found:
+        i = collection.one(db, piece_id)
+        if i is None:
             raise api.Problem(404, "No piece by that record id.")
-        i = found[0]
         # the dataset's word and the piece's own are offered too, so neither is lost to a change
         return piece(i) | {
             "state": i["state"],

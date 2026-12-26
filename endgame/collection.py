@@ -183,22 +183,51 @@ def words(i: dict) -> str:
     return " ".join([*(i[k] for k in keys), i["projected_ship"]])
 
 
+_PIECES = (
+    f"SELECT {LOADED}, c.state loaded, COALESCE(s.state, c.state) state,"  # nosec B608
+    " COALESCE(s.version, 0) changes, COALESCE(p.photo, '') photo FROM collection c"
+    " LEFT JOIN piece_photos p ON p.id = c.id LEFT JOIN piece_states s ON s.id = c.id"
+)
+_ORDER = " ORDER BY c.bought = '', c.bought DESC, c.item, c.rowid"
+
+
+def shape(row) -> dict:
+    item = dict(row)
+    item["group"] = group(item["state"])
+    item["version"] = version(item.pop("changes"), item["state"])
+    return item
+
+
+def one(db: DB, piece_id: str) -> dict | None:
+    row = db.one(_PIECES + " WHERE c.id = ?", piece_id)
+    return shape(row) if row is not None else None
+
+
+def page(db: DB, start: int, limit: int) -> tuple[list[dict], int]:
+    """An unfiltered page and its count from one snapshot."""
+    with db.tx() as c:
+        c.execute("BEGIN")
+        count = c.execute("SELECT COUNT(*) FROM collection").fetchone()[0]
+        rows = c.execute(_PIECES + _ORDER + " LIMIT ? OFFSET ?", (limit, start))
+        return [shape(r) for r in rows], count
+
+
 def find(
     db: DB, show: str = "", category: str = "", vendor: str = "", q: str = "", hide: str = ""
 ) -> list[dict]:
-    """Records for a page, newest purchase first, undated last. `hide="cancelled"` leaves the
-    cancelled and lost ones out, unless the page asked for the group they are in."""
+    """Records for a page, newest purchase first, undated last."""
+    pieces = [shape(r) for r in db.all(_PIECES + _ORDER)]
+    return select(pieces, show, category, vendor, q, hide)
+
+
+def select(
+    pieces: list[dict], show: str, category: str, vendor: str, q: str, hide: str
+) -> list[dict]:
+    """Reuse the shelf read. Hiding cancelled and lost pieces still allows their own group."""
+    if not (show or category or vendor or q or hide):
+        return pieces
     out = []
-    for r in db.all(
-        f"SELECT {LOADED}, c.state loaded, COALESCE(s.state, c.state) state,"
-        " COALESCE(s.version, 0) changes,"
-        " COALESCE(p.photo, '') photo FROM collection c LEFT JOIN piece_photos p ON p.id = c.id"
-        " LEFT JOIN piece_states s ON s.id = c.id"
-        " ORDER BY c.bought = '', c.bought DESC, c.item"  # nosec B608
-    ):
-        d = dict(r)
-        d["group"] = group(d["state"])
-        d["version"] = version(d.pop("changes"), d["state"])
+    for d in pieces:
         if show and d["group"] != show:
             continue
         if hide == "cancelled" and show != "closed" and d["state"].lower().startswith(GONE):
