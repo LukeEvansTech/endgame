@@ -19,6 +19,7 @@ from fieldkit import collect, design, images, mail, notify, runs, seen, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from PIL import Image
 
 from . import collection, groupbuys, judge, sources
 from .config import Settings
@@ -28,6 +29,12 @@ ENV = Environment(
     loader=FileSystemLoader([Path(__file__).parent / "templates", design.PATH]),
     autoescape=select_autoescape(["html"]),
 )
+# Pillow warns above this many pixels, width times height, and raises above twice it, so a picture
+# of up to 50 million still passes: a 48-megapixel phone photo is kept. Set here because the sweep,
+# the pages and the phone's routes all load this module before they open a picture. The shared
+# library (fieldkit) is expected to take the limit over.
+PHOTO_PIXELS = 25_000_000
+Image.MAX_IMAGE_PIXELS = PHOTO_PIXELS
 MAX_PICKS, MAX_REST = 20, 40
 HEARTBEAT = "heartbeat_week"
 SAVED = "Saved. The next sweep ranks new listings against these."
