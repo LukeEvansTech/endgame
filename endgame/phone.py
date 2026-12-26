@@ -167,7 +167,7 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         }
 
     @app.get("/api/v1/buys/{buy_id}")
-    def one_buy(buy_id: int = Path(lt=2**63)) -> dict[str, Any]:
+    def one_buy(buy_id: int = Path(ge=1, lt=2**63)) -> dict[str, Any]:
         """Recheck a detail even when the buy no longer matches the list filters."""
         row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
         if row is None:

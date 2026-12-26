@@ -223,6 +223,7 @@ def test_group_buys_read_and_are_rated_as_on_the_home_page(phone, monkeypatch):
     ).is_client_error
 
     db.run("UPDATE buys SET ends='2026-01-02' WHERE id=?", one["id"])
+    assert client.get(f"/api/v1/buys/{-(2**63) - 1}").is_client_error
     assert client.get(detail).json()["when"] == "Ends today · 2026-01-02"
     db.run("UPDATE buys SET ends='2026-01-01' WHERE id=?", one["id"])
     closed = client.get(detail)
