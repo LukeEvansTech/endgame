@@ -2,7 +2,9 @@
 
 The order matters. Listings are marked seen only after the mail that carried them went, so a
 failed send leaves them new for the next sweep; a shop read for the first time is recorded at
-once and announces nothing.
+once and announces nothing. A source whose listings cannot be stored is recorded as failed, and
+the others go on. A listing the Never words cannot be checked against is held: it stays new for the
+next sweep, and the run says how many it held.
 """
 
 from __future__ import annotations
@@ -119,9 +121,12 @@ def store(db: DB, items: list[collect.Item]) -> None:
         )
 
 
-def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list[dict], int]:
+def rank(
+    db: DB, s: Settings, new: list[collect.Item], held: set[tuple[str, str]]
+) -> tuple[list[dict], list[dict], int]:
     """Sort this sweep's new listings into (picks, rest), each a list of listing rows, then ask
-    again about earlier ones shown without a verdict. Last, the asks the cap has left."""
+    again about earlier ones shown without a verdict. Last, the asks the cap has left. The
+    (source, key) of each one the Never words cannot be checked against is added to ``held``."""
     c = s.common
     model = LLM(c.llm_url, c.llm_key, c.llm_model)
     mine, owned = likes(db), collection.owned(db)
@@ -138,10 +143,16 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
         " AND reason = '' AND first_seen >= datetime('now', '-30 days') ORDER BY judged, id"
     )
     for r in rows + [dict(r) for r in owed if r["id"] not in ids]:
-        tags = json.loads(r["tags"])
+        try:
+            tags = json.loads(r["tags"])
+            hide = unwanted(r["name"], tags, mine["never"])
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            log.warning("held a listing from %s: %s", r["source"], type(e).__name__)
+            held.add((r["source"], r["key"]))
+            continue
         # Hidden for good once the sweep succeeds: a Never word removed later applies to
         # listings from then on, since an old one would be shown without a verdict.
-        if unwanted(r["name"], tags, mine["never"]):
+        if hide:
             db.run("UPDATE listings SET dropped = 1, judged = ? WHERE id = ?", runs.now(), r["id"])
             continue
         if r["id"] not in ids and asks <= 0:
@@ -173,9 +184,15 @@ def rank(db: DB, s: Settings, new: list[collect.Item]) -> tuple[list[dict], list
 
 
 def read_buys(
-    db: DB, s: Settings, run_id: int, asks: int, catalogs: dict | None = None
+    db: DB,
+    s: Settings,
+    run_id: int,
+    asks: int,
+    catalogs: dict | None = None,
+    held: set[tuple[str, str]] | None = None,
 ) -> set[tuple[str, str]]:
-    """Only rank and mail buys from trackers that returned a complete list this sweep."""
+    """Only rank and mail buys from trackers that returned a complete list this sweep. A buy the
+    Never words cannot be checked against is added to ``held`` and is not in the answer."""
     today = dt.datetime.now(ZoneInfo(s.common.timezone)).date().isoformat()
     fresh: set[tuple[str, str]] = set()
     results = {}
@@ -183,20 +200,29 @@ def read_buys(
         began = dt.datetime.now()
         try:
             buys = read(today)
+            seconds = (dt.datetime.now() - began).total_seconds()
+            if source == groupbuys.SOURCE:
+                count = groupbuys.store(db, buys, today, source)
+                fresh.update((source, b["key"]) for b in buys if b["live"])
+            else:
+                # The keyboard lists are stored as one, below: one that is not storable text
+                # fails here, by itself.
+                json.dumps(buys, ensure_ascii=False).encode()
+                count = sum(b["live"] for b in buys)
+                results[source] = buys
         except Exception as e:  # pylint: disable=broad-exception-caught
-            log.warning("%s not read: %s", source, type(e).__name__)
+            log.warning("source %s failed: %s", source, type(e).__name__)
             runs.source(db, run_id, source, error=type(e).__name__)
             continue
-        seconds = (dt.datetime.now() - began).total_seconds()
-        if source == groupbuys.SOURCE:
-            count = groupbuys.store(db, buys, today, source)
-            fresh.update((source, b["key"]) for b in buys if b["live"])
-        else:
-            results[source] = buys
-            count = sum(b["live"] for b in buys)
         runs.source(db, run_id, source, count=count, seconds=seconds)
     if results:
-        fresh.update((groupbuys.KEYBOARDS, key) for key in groupbuys.combine(db, results, today))
+        try:
+            keys = groupbuys.combine(db, results, today)
+            fresh.update((groupbuys.KEYBOARDS, key) for key in keys)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            log.warning("keyboard lists not stored: %s", type(e).__name__)
+            for source in results:  # none of them was
+                runs.source(db, run_id, source, error=type(e).__name__)
     if not fresh:
         return fresh
     c = s.common
@@ -211,7 +237,15 @@ def read_buys(
         if (r["source"], r["key"]) not in fresh:
             continue
         # A Never word turns a buy down as he would have: listed still, never mailed or ranked.
-        if not r["vote"] and unwanted(r["name"], [], mine["never"]):
+        try:
+            hide = not r["vote"] and unwanted(r["name"], [], mine["never"])
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            log.warning("held a buy from %s: %s", r["source"], type(e).__name__)
+            fresh.discard((r["source"], r["key"]))  # so no mail carries it, or marks it
+            if held is not None:
+                held.add((r["source"], r["key"]))
+            continue
+        if hide:
             groupbuys.rate(db, r["id"], "bad")
             continue
         # Every open buy is owed a photo, whether or not the model has spoken; a failed
@@ -406,20 +440,28 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
     try:
         new: list[collect.Item] = []
         read: dict[str, list[str]] = {}  # the keys each shop showed this sweep
+        held: set[tuple[str, str]] = set()  # left new, for the next sweep
         catalogs: dict = {}
+        dropped = 0
         for got in collect.run(sources.jobs(catalogs)):
+            dropped += got.dropped
             if got.items is None:  # a failed read is not an empty one
                 runs.source(db, run_id, got.name, error=got.error, seconds=got.seconds)
                 continue
+            try:
+                store(db, got.items)
+                fresh = set(seen.fresh(db, got.name, [i.key for i in got.items]))
+            except Exception as e:  # pylint: disable=broad-exception-caught
+                log.warning("source %s failed: %s", got.name, type(e).__name__)
+                runs.source(db, run_id, got.name, error=type(e).__name__, seconds=got.seconds)
+                continue
             runs.source(db, run_id, got.name, count=len(got.items), seconds=got.seconds)
-            store(db, got.items)
-            fresh = set(seen.fresh(db, got.name, [i.key for i in got.items]))
             new += got.items[:sample] if sample else [i for i in got.items if i.key in fresh]
             read[got.name] = [i.key for i in got.items]
-        picks, rest, asks = rank(db, s, new)
+        picks, rest, asks = rank(db, s, new, held)
         new_buys: list[dict] = []
         closing: list[dict] = []
-        if not sample and (trackers := read_buys(db, s, run_id, asks, catalogs)):
+        if not sample and (trackers := read_buys(db, s, run_id, asks, catalogs, held)):
             today = dt.datetime.now(ZoneInfo(s.common.timezone)).date()
             new_buys, closing = groupbuys.due(db, today, s.regions)
             new_buys = [b for b in new_buys if (b["source"], b["key"]) in trackers]
@@ -448,7 +490,12 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             if sample:
                 break
             if result in ("sent", "nothing new") or not seen.baselined(db, name):
-                seen.commit(db, name, keys)
+                seen.commit(db, name, [k for k in keys if (name, k) not in held])
+        # Held and dropped listings are on the Runs page. "off" stays as it is: the last-success
+        # gauge (web.py) looks for that one word.
+        if result != "off":
+            result += f", {len(held)} held: no verdict" if held else ""
+            result += f", {dropped} dropped: malformed" if dropped else ""
         runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None)
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.exception("sweep crashed")
