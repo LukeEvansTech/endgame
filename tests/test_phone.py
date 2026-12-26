@@ -174,6 +174,10 @@ def test_group_buys_read_and_are_rated_as_on_the_home_page(phone, monkeypatch):
     page = client.get("/api/v1/buys").json()
     same("buys", page)
     one, undated = page["items"]
+    detail = f"/api/v1/buys/{one['id']}"
+    same("buy", client.get(detail).json())
+    assert client.get(detail).json() == one
+    assert client.get("/api/v1/buys/999").status_code == 404
     assert (one["name"], one["when"], one["mine"]) == (
         "GMK Invented R3",
         "6 days left · 2026-01-08",
@@ -197,6 +201,8 @@ def test_group_buys_read_and_are_rated_as_on_the_home_page(phone, monkeypatch):
     url = f"/api/v1/buys/{one['id']}/rating"
     bad = client.put(url, json={"rating": "bad", "seen": one["version"]}).json()
     assert (bad["rating"], bad["version"], bad["mine"]) == ("bad", 8, False)
+    # A refusal can be reconciled without asking for each list, even after leaving For you.
+    assert client.get(detail).json() == bad
     # A screen loaded before that change does not overwrite it.
     stale = client.put(url, json={"rating": "good", "seen": one["version"]})
     assert stale.status_code == 409 and stale.json()["current"] == 8
@@ -215,6 +221,39 @@ def test_group_buys_read_and_are_rated_as_on_the_home_page(phone, monkeypatch):
     assert client.put(
         f"/api/v1/buys/{2**63}/rating", json={"rating": "", "seen": 0}
     ).is_client_error
+
+    db.run("UPDATE buys SET ends='2026-01-02' WHERE id=?", one["id"])
+    assert client.get(f"/api/v1/buys/{-(2**63) - 1}").is_client_error
+    assert client.get(detail).json()["when"] == "Ends today · 2026-01-02"
+    db.run("UPDATE buys SET ends='2026-01-01' WHERE id=?", one["id"])
+    closed = client.get(detail)
+    assert closed.status_code == 410 and "closed on 2026-01-01" in closed.text
+    db.run("UPDATE buys SET gone=1 WHERE id=?", undated["id"])
+    gone = client.get(f"/api/v1/buys/{undated['id']}")
+    assert gone.status_code == 410 and "no longer listed" in gone.text
+
+
+def test_page_and_detail_shape_only_the_requested_pieces(phone, monkeypatch):
+    client, db = phone
+    records = [{**RECORDS[0], "id": f"P{i}", "item": f"Board {i:04d}"} for i in range(1000)]
+    collection.replace(db, records)
+    shaped = []
+    original = collection.shape
+
+    def track(row):
+        shaped.append(row["id"])
+        return original(row)
+
+    monkeypatch.setattr(collection, "shape", track)
+    assert client.get("/api/v1/collection/P899").json()["id"] == "P899"
+    assert shaped == ["P899"]
+    shaped.clear()
+    page = client.get("/api/v1/collection?page=2").json()
+    assert page["total"] == 1000 and len(shaped) == page["per_page"]
+    assert shaped == [f"P{i}" for i in range(50, 100)]
+    shaped.clear()
+    assert client.get("/api/v1/shelf").json()["pieces"] == 1000
+    assert len(shaped) == 1000
 
 
 def test_new_shows_judged_listings_and_only_web_links(phone):

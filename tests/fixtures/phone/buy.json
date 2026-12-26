@@ -1,0 +1,23 @@
+{
+  "id": 1,
+  "name": "GMK Invented R3",
+  "when": "6 days left · 2026-01-08",
+  "mine": true,
+  "line": "Keycaps · Someone",
+  "shops": "Near Shop, Far Shop",
+  "reason": "a GMK set",
+  "photo": "/img/b.jpg",
+  "links": [
+    {
+      "label": "Open at Near Shop",
+      "url": "https://near.example/one"
+    },
+    {
+      "label": "Open group buy",
+      "url": "https://ic.example/one"
+    }
+  ],
+  "rating": "",
+  "version": 7,
+  "fav": true
+}

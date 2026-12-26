@@ -10,6 +10,7 @@
 {% set subtitle = {"coming": "Earliest launch first", "interest": "Dates not yet confirmed", "closing": "Closing in the next seven days"} %}
 {{ fkp.finder("buys", placeholder="Name, designer or shop") }}
 {{ fkp.page_head(shows[show] if show else "Group buys", buys | length, "interest check" if show == "interest" else "group buy", sub=subtitle.get(show, "Soonest deadline first")) }}
+<p class="muted">Good helps choose recommendations. Good and favourite group buys appear in the closing-soon email. Favourites can also get a separate deadline alert.</p>
 <ul class="grid grid-big" id="buys">
   {% for b in buys %}
   <li class="cell" id="buy-{{ b.id }}" data-q="{{ b.name }} {{ "Keyboard" if b.kind == "keyboard" else "Keycaps" }} {{ b.designer }} {{ b.vendors | map(attribute='name') | join(' ') }} {{ b.reason }}">

@@ -379,6 +379,20 @@ def shape(r: Any, today: dt.date, regions: tuple[str, ...]) -> dict:
     return d
 
 
+def listed(row: Any, day: str) -> bool:
+    """A buy still listed by the tracker, before applying any personal filter."""
+    return bool(
+        row["interest"]
+        or row["ends"]
+        or _coming(row["launch"], day)
+        or (
+            row["source"] == KEYBOARDS
+            and not row["launch"]
+            and _coming(row["first_seen"][:10], day)
+        )
+    )
+
+
 def find(db: DB, today: dt.date, regions: tuple[str, ...], show: str = "") -> list[dict]:
     """Buys not yet closed, soonest deadline first, undated last. ``show`` is "mine" (wanted,
     or picked by the model and not turned down), "coming" (not open yet) or everything open."""
@@ -388,14 +402,7 @@ def find(db: DB, today: dt.date, regions: tuple[str, ...], show: str = "") -> li
         today.isoformat(),
     )
     day = today.isoformat()
-    out = [
-        shape(r, today, regions)
-        for r in rows
-        if r["interest"]
-        or r["ends"]
-        or _coming(r["launch"], day)
-        or (r["source"] == KEYBOARDS and not r["launch"] and _coming(r["first_seen"][:10], day))
-    ]
+    out = [shape(r, today, regions) for r in rows if listed(r, day)]
     if show == "mine":
         return [b for b in out if b["mine"]]
     if show == "fav":  # open or not: a favourite that has not opened yet is still his
