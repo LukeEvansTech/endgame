@@ -29,10 +29,10 @@ ENV = Environment(
     loader=FileSystemLoader([Path(__file__).parent / "templates", design.PATH]),
     autoescape=select_autoescape(["html"]),
 )
-# Pillow warns above this many pixels, width times height, and raises above twice it, so a picture
-# of up to 50 million still passes: a 48-megapixel phone photo is kept. Set here because the sweep,
-# the pages and the phone's routes all load this module before they open a picture. The shared
-# library (fieldkit) is expected to take the limit over.
+# Pillow warns above this many pixels, width times height, and raises above twice it. The shared
+# library (fieldkit) opens every picture here and takes at most 40 million (``images.MAX_PIXELS``),
+# so a 48-megapixel phone photo is refused. Set here because the sweep, the pages and the phone's
+# routes all load this module before they open a picture.
 PHOTO_PIXELS = 25_000_000
 Image.MAX_IMAGE_PIXELS = PHOTO_PIXELS
 MAX_PICKS, MAX_REST = 20, 40

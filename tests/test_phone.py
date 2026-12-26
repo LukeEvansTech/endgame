@@ -17,7 +17,7 @@ from endgame import sweep
 from endgame.db import open_db
 from endgame.web import create_app
 from fastapi.testclient import TestClient
-from fieldkit import runs
+from fieldkit import push, runs
 from test_app import jpeg
 
 FIXTURES = Path(__file__).parent / "fixtures" / "phone"
@@ -256,6 +256,28 @@ def test_push_test_says_when_no_phone_is_registered(phone, capsys):
         assert db.one("SELECT finished FROM runs WHERE id = ?", run_id)["finished"] is None
     open_db(config.load().common.db_path)
     assert db.one("SELECT status FROM runs WHERE id = ?", run_id)["status"] == "interrupted"
+
+
+def test_push_forget_removes_one_phone_and_no_other(phone, monkeypatch, capsys):
+    _, db = phone
+    monkeypatch.setattr(cli.logs, "setup", lambda: None)
+    first, twin, other = "ab" * 32, "ab" * 4 + "ef" * 28, "cd" * 32
+    for token in (first, twin, other):
+        push.register(db, token, "production")
+
+    def forget(device):
+        code = cli.main(["push-forget", device])
+        said = capsys.readouterr().out
+        return code, said.strip(), {r["token"] for r in db.all("SELECT token FROM fk_devices")}
+
+    for device, why in [
+        (first[:8], "2 phones start with that"),
+        ("ffff", "no phone starts with that"),
+        ("", "no device given"),
+    ]:
+        code, said, left = forget(device)
+        assert code == 1 and why in said and left == {first, twin, other}
+    assert forget(other[:8]) == (0, "removed", {first, twin})
 
 
 def test_the_shared_routes_and_the_refusals(phone, monkeypatch):

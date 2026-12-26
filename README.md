@@ -59,5 +59,10 @@ another IP address, and the container image sets it to `0.0.0.0`. A bind to any 
 than loopback is meant for use behind a gateway that signs users in. The port is `PORT`, by
 default 8080.
 
+A phone that has not opened the app for 90 days is dropped at the next alert and registers again
+when it is opened. `APNS_KEEP_DAYS` changes the number of days; `0` keeps every phone.
+`python -m endgame push-forget a1b2c3d4` removes the one phone whose token starts with those
+characters, which `python -m endgame push-test` shows.
+
 After `uv pip compile requirements.in -o requirements.txt`, put the fieldkit tag back in
 `requirements.txt`: the compiler writes the commit, and a commit is never offered an update.
