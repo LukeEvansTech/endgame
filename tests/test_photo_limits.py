@@ -1,0 +1,201 @@
+"""How large a photo may be, and how often a photo link is tried. Every record is made up."""
+
+import base64
+import io
+import json
+import struct
+import warnings
+import zlib
+from types import SimpleNamespace
+
+import pytest
+from endgame import collection, config, sweep, web
+from endgame.db import open_db
+from fastapi.testclient import TestClient
+from fieldkit import images
+from PIL import Image
+from test_app import jpeg
+
+BASE = "https://endgame.example.test"
+LINK, NEWER = "https://img.example.test/a.png", "https://img.example.test/b.png"
+RECORDS = [{"id": k, "item": f"Piece {k}", "state": "received"} for k in ("K1", "K2")]
+OVER = (10_000, 5_001)  # 50.01 million pixels
+
+
+def png(width: int, height: int, rows: int = 0) -> bytes:
+    """A black picture of one bit a pixel. With fewer ``rows`` than its height it is a header that
+    declares a size and little else."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        check = zlib.crc32(kind + data)
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", check)
+
+    header = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
+    pixels = zlib.compress(bytes((1 + (width + 7) // 8) * rows))
+    parts = chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+    return b"\x89PNG\r\n\x1a\n" + parts
+
+
+class Inline:
+    """A thread that runs where it is started, so a test sees what it did and what ended it."""
+
+    def __init__(self, target, args=(), daemon=None):
+        self.target, self.args, self.daemon = target, args, daemon
+
+    def start(self):
+        self.target(*self.args)
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENDGAME_DATA", str(tmp_path))
+    monkeypatch.setenv("ENDGAME_PUBLIC_URL", BASE)
+    monkeypatch.setenv("ENDGAME_SCHEDULE", "off")  # a start then fetches the owed photos alone
+    monkeypatch.setattr(web, "threading", SimpleNamespace(Thread=Inline))
+    s = config.load()
+    db = open_db(s.common.db_path)
+    collection.replace(db, RECORDS)
+    return s, db
+
+
+def start(app) -> TestClient:
+    s, db = app
+    return TestClient(web.create_app(s, db, start_scheduler=True), base_url=BASE)
+
+
+def stored(db, piece="K1") -> tuple[str, str]:
+    row = db.one("SELECT photo, fetched FROM piece_photos WHERE id = ?", piece)
+    return row["photo"], row["fetched"]
+
+
+def downloads(monkeypatch, answer="") -> list[str]:
+    """The links that are fetched from here on; each fetch ends with ``answer``."""
+    asked: list[str] = []
+
+    def download(url, _img_dir, referer=""):
+        assert referer == url
+        asked.append(url)
+        return answer
+
+    monkeypatch.setattr(web.images, "download", download)
+    return asked
+
+
+def test_the_limit_is_fifty_million_pixels_and_a_48_megapixel_photo_is_under_it():
+    assert Image.MAX_IMAGE_PIXELS == sweep.PHOTO_PIXELS == 25_000_000
+    assert 8064 * 6048 < 2 * sweep.PHOTO_PIXELS < OVER[0] * OVER[1]
+
+
+def test_a_picture_over_the_limit_is_not_an_image_and_its_pixels_are_not_read(monkeypatch):
+    raw = png(*OVER)
+    assert len(raw) < 300
+    with pytest.raises(Image.DecompressionBombError):
+        Image.open(io.BytesIO(raw))
+    monkeypatch.setattr("PIL.ImageFile.ImageFile.load", lambda _img: pytest.fail("read"))
+    assert images.as_jpeg(raw) is None
+
+
+def test_a_picture_between_the_warning_and_the_limit_is_stored(tmp_path):
+    raw = png(5_001, 5_000, rows=5_000)
+    with pytest.warns(Image.DecompressionBombWarning):
+        name = images.store(raw, tmp_path)
+    with Image.open(tmp_path / name) as img:
+        assert (img.format, max(img.size)) == ("JPEG", images.MAX_SIDE)
+    with pytest.warns(Image.DecompressionBombWarning):  # the most that passes
+        assert Image.open(io.BytesIO(png(10_000, 5_000))).size == (10_000, 5_000)
+
+
+def test_an_ordinary_picture_is_stored_without_a_warning(tmp_path):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert (tmp_path / images.store(jpeg(), tmp_path)).is_file()
+
+
+def test_an_upload_over_the_limit_is_refused_and_the_piece_keeps_its_photo(app):
+    _, db = app
+    client = start(app)
+    collection.set_photo(db, "K1", "mine.jpg")
+    page = client.post("/item/K1/photo", files={"file": ("a.png", png(*OVER))})
+    assert page.status_code == 400 and "not an image" in page.text
+    body = {"image": base64.b64encode(png(*OVER)).decode()}
+    phone = client.put("/api/v1/collection/K1/photo", json=body)
+    assert (phone.status_code, phone.json()["error"]) == (400, "That is not a photo.")
+    assert stored(db) == ("mine.jpg", "")
+
+
+def test_a_link_to_a_picture_over_the_limit_leaves_the_piece_without_a_photo(app, monkeypatch):
+    s, db = app
+    monkeypatch.setattr(images, "fetch", lambda _url, _referer="": png(*OVER))
+    collection.photo_links(db, {"K1": LINK})
+    start(app)
+    assert stored(db) == ("", web.photo_try(1, LINK))
+    assert not list(s.img_dir.iterdir())
+
+
+def test_a_try_is_recorded_before_the_download_so_one_that_never_ends_counts(app, monkeypatch):
+    _, db = app
+    seen = []
+
+    def ends(_url, _img_dir, referer=""):
+        seen.append((referer, stored(db)[1]))
+        raise SystemExit
+
+    monkeypatch.setattr(web.images, "download", ends)
+    collection.photo_links(db, {"K1": LINK})
+    for _ in range(web.PHOTO_TRIES):
+        with pytest.raises(SystemExit):
+            start(app)
+    assert seen == [(LINK, web.photo_try(n, LINK)) for n in (1, 2, 3)]
+    asked = downloads(monkeypatch, "b.jpg")
+    collection.photo_links(db, {"K2": NEWER})
+    start(app)  # the link is left alone, and the others are fetched
+    assert asked == [NEWER] and stored(db, "K2") == ("b.jpg", NEWER)
+
+
+def test_a_failed_link_is_tried_at_the_next_start_or_load_and_three_times_at_most(
+    app, monkeypatch, caplog
+):
+    _, db = app
+    collection.photo_links(db, {"K1": LINK})
+    asked = downloads(monkeypatch)
+    client = start(app)
+    links = {"file": ("photos.json", json.dumps({"K1": LINK}))}
+    loaded = client.post("/import", data={"kind": "photos"}, files=links, follow_redirects=False)
+    assert loaded.status_code == 303 and asked == [LINK] * 2
+    start(app)
+    assert "no more tries" not in caplog.text
+    start(app)
+    assert asked == [LINK] * 3 and "photo of K1: no more tries after 3" in caplog.text
+    assert "No photo yet" in client.get("/collection").text
+    collection.photo_links(db, {"K1": NEWER})  # another link starts again
+    asked = downloads(monkeypatch, "b.jpg")
+    start(app)
+    start(app)
+    assert asked == [NEWER] and stored(db) == ("b.jpg", NEWER)
+
+
+def test_a_link_that_failed_once_is_done_when_a_later_try_brings_the_photo(app, monkeypatch):
+    _, db = app
+    collection.photo_links(db, {"K1": LINK})
+    downloads(monkeypatch)
+    start(app)
+    asked = downloads(monkeypatch, "a.jpg")
+    start(app)
+    start(app)
+    assert asked == [LINK] and stored(db) == ("a.jpg", LINK)
+
+
+def test_a_photo_uploaded_while_the_others_are_fetched_is_left_as_it_is(app, monkeypatch):
+    _, db = app
+    asked = []
+
+    def download(url, _img_dir, referer=""):
+        asked.append((url, referer))
+        collection.set_photo(db, "K2", "mine.jpg")
+        return "a.jpg"
+
+    monkeypatch.setattr(web.images, "download", download)
+    collection.photo_links(db, {"K1": LINK, "K2": NEWER})
+    start(app)
+    assert asked == [(LINK, LINK)]
+    assert stored(db) == ("a.jpg", LINK) and stored(db, "K2") == ("mine.jpg", "")

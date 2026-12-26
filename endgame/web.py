@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import threading
 from pathlib import Path
 from urllib.parse import quote
@@ -22,10 +23,12 @@ from . import collection, groupbuys, phone, sweep
 from .config import Settings
 from .db import open_db
 
+log = logging.getLogger(__name__)
 SHELF_FILTERS = ("show", "category", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
 PHOTOS = threading.Lock()
+PHOTO_TRIES = 3  # how often one photo link is fetched before it is left alone
 
 
 TABS = [
@@ -43,6 +46,19 @@ def piece_path(request: Request) -> str:
     """An item link keeps only its list filters, never a caller-supplied destination."""
     key = quote(request.path_params["item_id"], safe="")
     return pages.href(f"/item/{key}", pages.list_filters(request, SHELF_FILTERS))
+
+
+def photo_try(number: int, url: str) -> str:
+    """What ``piece_photos.fetched`` holds from before a try until the photo is stored. It is not
+    the link itself, so the photo is still owed, and it names the link, so a new one starts at 0.
+    """
+    return f"try {number}: {url}"
+
+
+def photo_tries(fetched: str, url: str) -> int:
+    """How often ``url`` has been tried without a photo, the tries that never finished included."""
+    head, _, link = fetched.partition(": ")
+    return int(head.removeprefix("try ")) if link == url and head.startswith("try ") else 0
 
 
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
@@ -359,9 +375,23 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         )
 
     def fetch_photos():
-        """Fetch the photos still owed, one at a time: a load of links returns at once."""
+        """Fetch the photos still owed, one at a time: a load of links returns at once. A link gets
+        one try at each start and each load of links, ``PHOTO_TRIES`` in all."""
+        owed = "SELECT id, url, fetched FROM piece_photos WHERE url != '' AND fetched != url"
         with PHOTOS:
-            for r in db.all("SELECT id, url FROM piece_photos WHERE url != '' AND fetched != url"):
+            for r in db.all(owed):
+                tries = photo_tries(r["fetched"], r["url"])
+                if tries >= PHOTO_TRIES:
+                    log.warning("photo of %s: no more tries after %s", r["id"], tries)
+                    continue
+                # Recorded before the download: a try that never finishes counts like a failed one.
+                with db.tx() as c:
+                    noted = c.execute(
+                        "UPDATE piece_photos SET fetched = ? WHERE id = ? AND url = ? AND fetched = ?",
+                        (photo_try(tries + 1, r["url"]), r["id"], r["url"], r["fetched"]),
+                    ).rowcount
+                if not noted:  # an upload or a newer link came first
+                    continue
                 name = images.download(r["url"], s.img_dir, referer=r["url"])
                 if name:
                     db.run(
