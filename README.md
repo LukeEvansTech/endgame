@@ -54,7 +54,7 @@ python -m endgame serve
 Settings are `ENDGAME_*` environment variables (`endgame/config.py` and fieldkit's
 `Common`).
 
-`serve` listens on `127.0.0.1`, so it answers on this machine only. `ENDGAME_BIND_ADDRESS` sets
+`serve` listens on `127.0.0.1`, so it answers on this machine only. `ENDGAME_BIND` sets
 another IP address, and the container image sets it to `0.0.0.0`. A bind to any address other
 than loopback is meant for use behind a gateway that signs users in. The port is `PORT`, by
 default 8080.
