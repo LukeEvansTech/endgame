@@ -5,6 +5,7 @@ python -m endgame sweep [--no-notify]   # one sweep now
 python -m endgame sweep --sample N      # rank the first N per shop; no mail, nothing marked
 python -m endgame load FILE             # replace the collection from collection.json
 python -m endgame push-test             # one test alert to every registered phone
+python -m endgame push-forget DEVICE    # remove one, by the characters push-test shows
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     sw.add_argument("--sample", type=int, default=0)
     sub.add_parser("load").add_argument("file", type=Path)
     sub.add_parser("push-test")
+    sub.add_parser("push-forget").add_argument("device")
     a = ap.parse_args(argv)
     logs.setup()
     s = config.load()
@@ -47,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "push-test":
         return push_test(db, s)
+    if a.cmd == "push-forget":
+        return push_forget(db, a.device)
     if a.cmd == "load":
         print(f"{collection.replace(db, json.loads(a.file.read_text(encoding='utf-8')))} loaded")
         return 0
@@ -67,6 +71,13 @@ def push_test(db: DB, s: config.Settings) -> int:
     results = push.test(db, s.common)
     print(push.report(results))
     return 0 if results and all(r.status == 200 for r in results) else 1
+
+
+def push_forget(db: DB, device: str) -> int:
+    """0 when the one phone whose token starts with ``device`` was removed."""
+    said = push.forget_device(db, device)
+    print(said)
+    return 0 if said == "removed" else 1
 
 
 if __name__ == "__main__":

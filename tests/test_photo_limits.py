@@ -20,6 +20,7 @@ BASE = "https://endgame.example.test"
 LINK, NEWER = "https://img.example.test/a.png", "https://img.example.test/b.png"
 RECORDS = [{"id": k, "item": f"Piece {k}", "state": "received"} for k in ("K1", "K2")]
 OVER = (10_000, 5_001)  # 50.01 million pixels
+PHONE = (8_064, 6_048)  # a 48-megapixel phone photo
 
 
 def png(width: int, height: int, rows: int = 0) -> bytes:
@@ -81,9 +82,10 @@ def downloads(monkeypatch, answer="") -> list[str]:
     return asked
 
 
-def test_the_limit_is_fifty_million_pixels_and_a_48_megapixel_photo_is_under_it():
+def test_the_limit_is_forty_million_pixels_and_a_48_megapixel_photo_is_over_it():
     assert Image.MAX_IMAGE_PIXELS == sweep.PHOTO_PIXELS == 25_000_000
-    assert 8064 * 6048 < 2 * sweep.PHOTO_PIXELS < OVER[0] * OVER[1]
+    assert images.MAX_PIXELS == 40_000_000
+    assert images.MAX_PIXELS < PHONE[0] * PHONE[1] < 2 * sweep.PHOTO_PIXELS < OVER[0] * OVER[1]
 
 
 def test_a_picture_over_the_limit_is_not_an_image_and_its_pixels_are_not_read(monkeypatch):
@@ -101,7 +103,7 @@ def test_a_picture_between_the_warning_and_the_limit_is_stored(tmp_path):
         name = images.store(raw, tmp_path)
     with Image.open(tmp_path / name) as img:
         assert (img.format, max(img.size)) == ("JPEG", images.MAX_SIDE)
-    with pytest.warns(Image.DecompressionBombWarning):  # the most that passes
+    with pytest.warns(Image.DecompressionBombWarning):  # the most that Pillow opens
         assert Image.open(io.BytesIO(png(10_000, 5_000))).size == (10_000, 5_000)
 
 
@@ -111,13 +113,15 @@ def test_an_ordinary_picture_is_stored_without_a_warning(tmp_path):
         assert (tmp_path / images.store(jpeg(), tmp_path)).is_file()
 
 
-def test_an_upload_over_the_limit_is_refused_and_the_piece_keeps_its_photo(app):
+@pytest.mark.parametrize("size", [OVER, PHONE])
+def test_an_upload_over_the_limit_is_refused_and_the_piece_keeps_its_photo(app, size):
     _, db = app
     client = start(app)
     collection.set_photo(db, "K1", "mine.jpg")
-    page = client.post("/item/K1/photo", files={"file": ("a.png", png(*OVER))})
+    raw = png(*size, rows=size[1])  # a whole picture: only its size is against it
+    page = client.post("/item/K1/photo", files={"file": ("a.png", raw)})
     assert page.status_code == 400 and "not an image" in page.text
-    body = {"image": base64.b64encode(png(*OVER)).decode()}
+    body = {"image": base64.b64encode(raw).decode()}
     phone = client.put("/api/v1/collection/K1/photo", json=body)
     assert (phone.status_code, phone.json()["error"]) == (400, "That is not a photo.")
     assert stored(db) == ("mine.jpg", "")
