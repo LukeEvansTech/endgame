@@ -204,13 +204,12 @@ def read_buys(
         try:
             buys = read(today)
             seconds = (dt.datetime.now() - began).total_seconds()
+            # Check nested text such as vendor names before either list is stored.
+            json.dumps(buys, ensure_ascii=False).encode()
             if source == groupbuys.SOURCE:
                 count = groupbuys.store(db, buys, today, source)
                 fresh.update((source, b["key"]) for b in buys if b["live"])
             else:
-                # The keyboard lists are stored as one, below: one that is not storable text
-                # fails here, by itself.
-                json.dumps(buys, ensure_ascii=False).encode()
                 count = sum(b["live"] for b in buys)
                 results[source] = buys
         except Exception as e:  # pylint: disable=broad-exception-caught
