@@ -480,8 +480,13 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             result = "off" if new or call else "nothing new"
         elif picks or rest or call:
             result = send(db, s, picks, rest, more, new_buys, closing if call else [])
-        else:
+        elif db.one(
+            "SELECT 1 FROM run_sources WHERE run_id = ? AND error IS NULL AND count IS NOT NULL",
+            run_id,
+        ):
             result = heartbeat(db, s)
+        else:
+            result = "nothing read"
         if result == "sent":
             ids = [(runs.now(), r["id"]) for r in picks + rest]
             with db.tx() as c:
