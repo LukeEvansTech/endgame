@@ -379,10 +379,11 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         one try at each start and each load of links, ``PHOTO_TRIES`` in all."""
         owed = "SELECT id, url, fetched FROM piece_photos WHERE url != '' AND fetched != url"
         with PHOTOS:
+            exhausted = 0
             for r in db.all(owed):
                 tries = photo_tries(r["fetched"], r["url"])
                 if tries >= PHOTO_TRIES:
-                    log.warning("photo of %s: no more tries after %s", r["id"], tries)
+                    exhausted += 1
                     continue
                 # Recorded before the download: a try that never finishes counts like a failed one.
                 with db.tx() as c:
@@ -401,6 +402,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                         r["id"],
                         r["url"],
                     )
+            if exhausted:
+                log.warning("Photo links with no more tries: %d", exhausted)
 
     @app.post("/item/{item_id}/photo")
     async def item_photo(request: Request, item_id: str, file: UploadFile | None = None):

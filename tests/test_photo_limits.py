@@ -169,13 +169,28 @@ def test_a_failed_link_is_tried_at_the_next_start_or_load_and_three_times_at_mos
     start(app)
     assert "no more tries" not in caplog.text
     start(app)
-    assert asked == [LINK] * 3 and "photo of K1: no more tries after 3" in caplog.text
+    assert asked == [LINK] * 3 and "Photo links with no more tries: 1" in caplog.text
     assert "No photo yet" in client.get("/collection").text
     collection.photo_links(db, {"K1": NEWER})  # another link starts again
     asked = downloads(monkeypatch, "b.jpg")
     start(app)
     start(app)
     assert asked == [NEWER] and stored(db) == ("b.jpg", NEWER)
+
+
+def test_exhausted_links_are_counted_once_per_fetch_without_piece_names(app, monkeypatch, caplog):
+    _, db = app
+    key = "unused item " * 20
+    collection.photo_links(db, {"K1": LINK, key: NEWER})
+    asked = downloads(monkeypatch)
+    for _ in range(web.PHOTO_TRIES):
+        start(app)
+    caplog.clear()
+    for _ in range(2):
+        start(app)
+    assert len(asked) == 2 * web.PHOTO_TRIES
+    assert caplog.messages.count("Photo links with no more tries: 2") == 2
+    assert key not in caplog.text
 
 
 def test_a_link_that_failed_once_is_done_when_a_later_try_brings_the_photo(app, monkeypatch):
