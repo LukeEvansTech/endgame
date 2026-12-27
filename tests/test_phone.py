@@ -412,7 +412,7 @@ def test_a_piece_is_given_a_photo_from_the_phone(phone):
     assert client.get(photo).headers["content-type"] == "image/jpeg"
     for bad in ("not base64!", base64.b64encode(b"not a photo").decode()):
         refused = client.put(url, json={"image": bad})
-        assert (refused.status_code, refused.json()["error"]) == (400, "That is not a photo.")
+        assert (refused.status_code, refused.json()["error"]) == (400, api_module.PHOTO_HELP)
     assert client.put(url, json={"image": "A" * 33_333_340}).status_code == 413
     assert client.get("/api/v1/collection/K2").json()["photo"] == photo
     missing = client.put("/api/v1/collection/K9/photo", json={"image": ""})

@@ -372,6 +372,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             i=found,
             back=back + "#piece-" + quote(item_id, safe=""),
             upload=pages.href(f"/item/{quote(item_id, safe='')}/photo", filters),
+            photo_help=phone.PHOTO_HELP,
         )
 
     def fetch_photos():
@@ -422,7 +423,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         try:
             collection.set_photo(db, item_id, images.store(raw, s.img_dir, 1600))
         except ValueError as e:
-            raise HTTPException(400, "not an image") from e
+            raise HTTPException(400, phone.PHOTO_HELP) from e
         return RedirectResponse(piece_path(request), status_code=303)
 
     def runs_context(_request: Request) -> dict:

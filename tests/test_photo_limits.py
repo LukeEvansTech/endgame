@@ -120,10 +120,15 @@ def test_an_upload_over_the_limit_is_refused_and_the_piece_keeps_its_photo(app, 
     collection.set_photo(db, "K1", "mine.jpg")
     raw = png(*size, rows=size[1])  # a whole picture: only its size is against it
     page = client.post("/item/K1/photo", files={"file": ("a.png", raw)})
-    assert page.status_code == 400 and "not an image" in page.text
+    help_text = (
+        "Choose a JPEG, PNG, WebP or GIF up to 40 megapixels. "
+        "For a larger photo, upload a smaller copy."
+    )
+    assert help_text in client.get("/item/K1").text
+    assert page.status_code == 400 and page.json()["detail"] == help_text
     body = {"image": base64.b64encode(raw).decode()}
     phone = client.put("/api/v1/collection/K1/photo", json=body)
-    assert (phone.status_code, phone.json()["error"]) == (400, "That is not a photo.")
+    assert (phone.status_code, phone.json()["error"]) == (400, help_text)
     assert stored(db) == ("mine.jpg", "")
 
 
