@@ -12,6 +12,9 @@ BRANCH = "feat/myapp-1.2.3"
 # Stands in for gh: notes what it was asked, and runs the --jq filter over a canned answer.
 GH = """#!/usr/bin/env bash
 echo "$*" >>"$GH_ASKED"
+if [[ "$1 $2" == "pr view" ]]; then
+    GH_ANSWER="$GH_VIEW"
+fi
 if [[ "$1 $2" == "pr create" ]]; then
     echo "$GH_CREATED"
     [[ -n "$GH_CREATED" ]]
@@ -25,7 +28,7 @@ jq -r "$2" <<<"$GH_ANSWER"
 """
 
 
-def call(tmp_path, answer, *args, created=""):
+def call(tmp_path, answer, *args, created="", viewed=None):
     """Source the script, call one of its functions; what it did, and what it asked gh."""
     gh, asked = tmp_path / "gh", tmp_path / "asked"
     gh.write_text(GH, encoding="utf-8")
@@ -36,6 +39,7 @@ def call(tmp_path, answer, *args, created=""):
         "GH_ANSWER": json.dumps(answer),
         "GH_ASKED": str(asked),
         "GH_CREATED": created,
+        "GH_VIEW": json.dumps(viewed or created_pull()),
     }
     line = 'source "$1"; shift; "$@"'
     done = subprocess.run(
@@ -79,6 +83,23 @@ def test_without_its_own_pull_request_it_opens_one(tmp_path):
         assert f"pr create --base main --head {BRANCH}" in asked
 
 
+def created_pull():
+    return pull("new") | {"headRefName": BRANCH, "baseRefName": "main", "state": "OPEN"}
+
+
+def test_it_checks_the_new_pull_request_before_printing_it(tmp_path):
+    for changed in (
+        {"headRefOid": OTHER},
+        {"headRefName": "another"},
+        {"baseRefName": "next"},
+        {"isCrossRepository": True},
+        {"state": "CLOSED"},
+    ):
+        done, asked = release(tmp_path, [], created="new", viewed=created_pull() | changed)
+        assert "pr view new" in asked
+        assert done.returncode == 1 and not done.stdout.strip()
+
+
 def test_it_stops_when_none_can_be_opened(tmp_path):
     done, _ = release(tmp_path, [pull("other-commit", OTHER)])
     assert done.returncode == 1 and not done.stdout.strip()
@@ -117,6 +138,9 @@ DIGEST = "sha256:" + "c" * 64
 GH_RUN = """#!/usr/bin/env bash
 echo "$*" >>"$GH_ASKED"
 command="$1 $2"
+if [[ "$command" == "pr view" ]]; then
+    GH_ANSWER="$(jq --arg oid "$(git rev-parse HEAD)" '.["pr view"].headRefOid = $oid' <<<"$GH_ANSWER")"
+fi
 if [[ "$command" == "pr create" ]]; then
     while [[ "$1" != "--body-file" ]]; do shift; done
     cp "$2" "$GH_BODY"
@@ -204,6 +228,7 @@ class Checkouts:
             "repo view": {"nameWithOwner": "someone/myapp"},
             "run list": [run("build", built)],
             "pr list": [],
+            "pr view": created_pull(),
         }
         return subprocess.run(
             ["bash", str(SCRIPT), VERSION, "--yes"],
