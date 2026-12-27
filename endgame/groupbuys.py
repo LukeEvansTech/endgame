@@ -235,8 +235,7 @@ def combine(db: DB, results: dict[str, list[dict]], today: str) -> set[str]:
     # into an interest check or announce the same sale again on its return.
     sold = {r["key"] for r in previous if not r["interest"]}
     merged = [r for r in merged if not r.get("interest") or r["key"] not in sold]
-    store(db, merged, today, KEYBOARDS)
-    db.put("keyboard_feeds", saved)
+    store(db, merged, today, KEYBOARDS, keyboard_feeds=saved)
     return {r["key"] for r in merged if r["fresh"] and r["live"]}
 
 
@@ -278,7 +277,14 @@ def with_uk(buy: dict, pages: dict[str, str]) -> list[dict]:
     return rest + [{"name": UK_SHOP, "region": UK, "url": page}]
 
 
-def store(db: DB, buys: list[dict], today: str, source: str = SOURCE) -> int:
+def store(
+    db: DB,
+    buys: list[dict],
+    today: str,
+    source: str = SOURCE,
+    *,
+    keyboard_feeds: dict | None = None,
+) -> int:
     """Record what the list showed and return how many are live. The first read's buys are a
     baseline: never announced. A closed buy is not added, but one already stored is brought
     up to date, and one the list no longer has is marked gone while it still looks open."""
@@ -328,6 +334,13 @@ def store(db: DB, buys: list[dict], today: str, source: str = SOURCE) -> int:
             "UPDATE buys SET gone = ? WHERE id = ?",
             [(r["key"] not in keys, r["id"]) for r in looks_open if r["key"] not in cached],
         )
+        if keyboard_feeds is not None:
+            # Keep the displayed rows and the lists for the next merge in step.
+            c.execute(
+                "INSERT INTO kv (key, value) VALUES ('keyboard_feeds', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(keyboard_feeds),),
+            )
     return len(live)
 
 

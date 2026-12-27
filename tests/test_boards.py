@@ -1,6 +1,7 @@
 """Keyboard calendars use synthetic projects and dates."""
 
 import json
+import sqlite3
 
 import pytest
 from endgame import boards, config, groupbuys, web
@@ -85,6 +86,24 @@ def test_community_sources_keep_interest_checks_separate(monkeypatch):
     assert boards.atlas(day(0))[0]["launch"] == day(1)
     assert boards.keeb(day(0))[0]["url"] == ""
     assert boards.updates(day(0))[0]["ends"] == "2027-01-30"
+
+
+def test_keyboard_snapshot_and_buys_are_saved_together(calendar):
+    _, db = calendar
+    original = [board("Example 65"), board("Other 80")]
+    groupbuys.combine(db, {boards.PT: original}, day(0))
+    db.run("UPDATE buys SET called = 'soon', nudged = 'soon'")
+    rows = db.all("SELECT * FROM buys ORDER BY id")
+    assert len(rows) == 2
+    saved = db.get("keyboard_feeds", None)
+    db.run(
+        "CREATE TRIGGER refuse_snapshot BEFORE UPDATE ON kv "
+        "WHEN NEW.key = 'keyboard_feeds' BEGIN SELECT RAISE(ABORT, 'snapshot'); END"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="snapshot"):
+        groupbuys.combine(db, {boards.PT: [board("Example 65", end=9)]}, day(0))
+    assert db.all("SELECT * FROM buys ORDER BY id") == rows
+    assert db.get("keyboard_feeds", None) == saved
 
 
 def test_one_vote_and_one_deadline_across_shops_and_failed_reads(calendar):
