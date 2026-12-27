@@ -37,6 +37,9 @@ ENV = Environment(
 # routes all load this module before they open a picture.
 PHOTO_PIXELS = 25_000_000
 Image.MAX_IMAGE_PIXELS = PHOTO_PIXELS
+# Use the same four readers for incoming photos as for browser images. Set this
+# once before the first sweep or upload, until fieldkit uses them for both.
+images.PHOTOS = images.DRAWN
 MAX_PICKS, MAX_REST = 20, 40
 HEARTBEAT = "heartbeat_week"
 SAVED = "Saved. The next sweep ranks new listings against these."
