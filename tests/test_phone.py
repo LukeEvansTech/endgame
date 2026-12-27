@@ -284,6 +284,18 @@ def test_new_shows_judged_listings_and_only_web_links(phone):
     assert client.get("/api/v1/orders").json()["empty"]["title"] == "Nothing on order"
 
 
+def test_push_test_after_the_last_phone_expires(phone, monkeypatch, capsys):
+    _, db = phone
+    monkeypatch.setenv("APNS_KEEP_DAYS", "90")
+    s = config.load()
+    monkeypatch.setattr(type(s.common), "push_on", True)
+    push.register(db, "ab" * 32, "production")
+    db.run("UPDATE fk_devices SET last_seen = 0")
+    assert cli.push_test(db, s) == 0
+    assert capsys.readouterr().out.strip() == "No devices registered."
+    assert not db.all("SELECT 1 FROM fk_devices")
+
+
 def test_push_test_says_when_no_phone_is_registered(phone, capsys):
     _, db = phone
     assert cli.push_test(db, config.load()) == 0
