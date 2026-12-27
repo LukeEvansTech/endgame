@@ -251,7 +251,10 @@ def test_a_version_tag_on_main_is_released(tmp_path):
     assert repos.refs("app")[f"refs/tags/{TAG}^{{}}"] == repos.main
     pinned = repos.git("cluster.git", "show", f"refs/heads/{RELEASE_BRANCH}:{MANIFEST}")
     assert f"tag: {VERSION}@{DIGEST}" in pinned
-    assert f"someone/myapp@{repos.main}" in repos.body.read_text(encoding="utf-8")
+    body = repos.body.read_text(encoding="utf-8")
+    assert f"Source tag `{TAG}` points to someone/myapp@{repos.main}" in body
+    assert f"registry digest for `{IMAGE}:{VERSION}`, `{DIGEST}`" in body
+    assert "Successful build for the source commit: build" in body
 
 
 def test_a_version_tag_that_is_not_on_main_stops_it(tmp_path):

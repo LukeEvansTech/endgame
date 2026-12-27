@@ -176,7 +176,7 @@ head="$(git -C "$work/cluster" rev-parse HEAD)"
 cat >"$work/body.md" <<BODY
 ## Summary
 
-Moves \`$app\` to \`$version\`, built from $slug@$commit.
+Moves \`$app\` to \`$version\`. Source tag \`$tag\` points to $slug@$commit.
 
 \`\`\`diff
  $manifest
@@ -187,7 +187,8 @@ Moves \`$app\` to \`$version\`, built from $slug@$commit.
 ## Evidence
 
 - **Before:** \`${now%%@*}\` running.
-  **After:** the image is pinned to the index digest of the \`$version\` build: $url
+  **After:** pinned to the registry digest for \`$image:$version\`, \`$digest\`.
+- Successful build for the source commit: $url
 
 ## Merge Danger
 
