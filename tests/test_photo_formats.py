@@ -42,10 +42,12 @@ def test_link_and_uploads_skip_avif(app, avif):
 
     collection.set_photo(db, "K2", "mine.jpg")
     page = client.post("/item/K2/photo", files={"file": ("photo.avif", raw)})
-    assert page.status_code == 400 and "not an image" in page.text
+    assert page.status_code == 400
+    advice = page.json()["detail"]
+    assert "JPEG, PNG, WebP or GIF" in advice and "AVIF" not in advice
     body = {"image": base64.b64encode(raw).decode()}
     phone = client.put("/api/v1/collection/K2/photo", json=body)
-    assert (phone.status_code, phone.json()["error"]) == (400, "That is not a photo.")
+    assert (phone.status_code, phone.json()["error"]) == (400, advice)
     assert stored(db, "K2") == ("mine.jpg", "")
     assert not list(s.img_dir.iterdir())
 

@@ -33,6 +33,10 @@ BADGE = {
     "group buy, not yet shipped": "in group buy",
 }
 PHOTO_UPLOAD = 25_000_000
+PHOTO_HELP = (
+    "Choose a JPEG, PNG, WebP or GIF up to 40 megapixels. "
+    "For a larger photo, upload a smaller copy."
+)
 NO_ORDERS = ("Nothing on order", "Nothing is on order or waiting to be chased.")
 
 
@@ -295,7 +299,7 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         try:
             name = images.store(base64.b64decode(image, validate=True), s.img_dir, 1600)
         except (binascii.Error, ValueError) as e:
-            raise api.Problem(400, "That is not a photo.") from e
+            raise api.Problem(400, PHOTO_HELP) from e
         collection.set_photo(db, piece_id, name)
         return one_piece(piece_id)
 

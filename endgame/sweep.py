@@ -204,13 +204,12 @@ def read_buys(
         try:
             buys = read(today)
             seconds = (dt.datetime.now() - began).total_seconds()
+            # Check nested text such as vendor names before either list is stored.
+            json.dumps(buys, ensure_ascii=False).encode()
             if source == groupbuys.SOURCE:
                 count = groupbuys.store(db, buys, today, source)
                 fresh.update((source, b["key"]) for b in buys if b["live"])
             else:
-                # The keyboard lists are stored as one, below: one that is not storable text
-                # fails here, by itself.
-                json.dumps(buys, ensure_ascii=False).encode()
                 count = sum(b["live"] for b in buys)
                 results[source] = buys
         except Exception as e:  # pylint: disable=broad-exception-caught
@@ -481,8 +480,13 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             result = "off" if new or call else "nothing new"
         elif picks or rest or call:
             result = send(db, s, picks, rest, more, new_buys, closing if call else [])
-        else:
+        elif db.one(
+            "SELECT 1 FROM run_sources WHERE run_id = ? AND error IS NULL AND count IS NOT NULL",
+            run_id,
+        ):
             result = heartbeat(db, s)
+        else:
+            result = "nothing read"
         if result == "sent":
             ids = [(runs.now(), r["id"]) for r in picks + rest]
             with db.tx() as c:

@@ -103,6 +103,33 @@ def test_the_quiet_week_mail_goes_on_a_monday_once_and_again_after_a_failure(env
     assert on("2026-01-12T07:00") == "nothing new" and len(sent) == 3
 
 
+def test_failed_stores_leave_the_monday_mail_for_a_readable_sweep(env, monkeypatch):
+    s, db, state = env
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sent = []
+
+    class Monday(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 5, 8, tzinfo=tz)
+
+    def refuse(*_args):
+        raise ValueError("not stored")
+
+    monkeypatch.setattr(sweep.dt, "datetime", Monday)
+    monkeypatch.setattr(sweep, "heartbeat", WEEKLY)
+    monkeypatch.setattr(sweep, "send", lambda *_: sent.append(1) or "sent")
+    with monkeypatch.context() as failed:
+        failed.setattr(sweep, "store", refuse)
+        failed.setattr(groupbuys, "store", refuse)
+        run_id = sweep.run(db, s)
+    assert db.one("SELECT status FROM runs WHERE id = ?", run_id)["status"] == "failed"
+    assert not sent and not db.get(sweep.HEARTBEAT, "")
+    state["shop"] = None  # the tracker alone can confirm a quiet week
+    sweep.run(db, s)
+    assert sent == [1] and db.get(sweep.HEARTBEAT, "") == "2026-2"
+
+
 def test_a_failed_mail_leaves_a_deadline_reminder_owed(env):
     s, db, state = env
     state["buys"] = [buy("w", "GMK Wanted", 5)]

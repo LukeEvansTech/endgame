@@ -160,6 +160,20 @@ def test_a_tracker_that_cannot_be_stored_holds_back_only_its_own_buys(env, monke
     ]
 
 
+def test_keycap_vendor_text_is_checked_before_replacing_the_list(env):
+    s, db, state = env
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sweep.run(db, s)
+    changed = buy("new", "GMK New", 25)
+    changed["vendors"][0]["name"] = HALF
+    state["buys"] = [changed]
+    run_id = sweep.run(db, s)
+    assert "KeycapLendar: FAILED (UnicodeEncodeError)" in runs.coverage(db, run_id)
+    assert not db.one("SELECT 1 FROM buys WHERE key = 'new'")
+    page = TestClient(create_app(s, db), base_url=BASE).get("/")
+    assert page.status_code == 200 and "GMK Old" in page.text
+
+
 def test_keyboard_lists_that_cannot_be_joined_are_failed_and_the_rest_is_mailed(env, monkeypatch):
     s, db, state = env
     monkeypatch.setattr(

@@ -28,14 +28,23 @@ own_pull_request() { # <branch> <commit>
 
 # Print the URL of this release's pull request, opening it if a run before did not.
 release_pull_request() { # <branch> <commit> <title> <body file>
-	local open
+	local open created head
 	open="$(own_pull_request "$1" "$2")" || return 1
 	if [[ -n "$open" ]]; then
 		echo "$open"
-	elif ! gh pr create --base main --head "$1" --title "$3" --body-file "$4"; then
+		return 0
+	fi
+	if ! created="$(gh pr create --base main --head "$1" --title "$3" --body-file "$4")" || [[ -z "$created" ]]; then
 		echo "no pull request from $1 at $2, and none could be opened: run again" >&2
 		return 1
 	fi
+	head="$(gh pr view "$created" --json state,isCrossRepository,baseRefName,headRefName,headRefOid \
+		--jq 'select(.state == "OPEN" and .isCrossRepository == false and .baseRefName == "main") | [.headRefName, .headRefOid] | @tsv')" || return 1
+	if [[ "$head" != "$1"$'\t'"$2" ]]; then
+		echo "could not confirm the new pull request from $1 at $2: run again" >&2
+		return 1
+	fi
+	echo "$created"
 }
 
 # Sourced, as the tests do: only the functions above.
@@ -167,7 +176,7 @@ head="$(git -C "$work/cluster" rev-parse HEAD)"
 cat >"$work/body.md" <<BODY
 ## Summary
 
-Moves \`$app\` to \`$version\`, built from $slug@$commit.
+Moves \`$app\` to \`$version\`. Source tag \`$tag\` points to $slug@$commit.
 
 \`\`\`diff
  $manifest
@@ -178,7 +187,8 @@ Moves \`$app\` to \`$version\`, built from $slug@$commit.
 ## Evidence
 
 - **Before:** \`${now%%@*}\` running.
-  **After:** the image is pinned to the index digest of the \`$version\` build: $url
+  **After:** pinned to the registry digest for \`$image:$version\`, \`$digest\`.
+- Successful build for the source commit: $url
 
 ## Merge Danger
 

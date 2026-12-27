@@ -284,6 +284,18 @@ def test_new_shows_judged_listings_and_only_web_links(phone):
     assert client.get("/api/v1/orders").json()["empty"]["title"] == "Nothing on order"
 
 
+def test_push_test_after_the_last_phone_expires(phone, monkeypatch, capsys):
+    _, db = phone
+    monkeypatch.setenv("APNS_KEEP_DAYS", "90")
+    s = config.load()
+    monkeypatch.setattr(type(s.common), "push_on", True)
+    push.register(db, "ab" * 32, "production")
+    db.run("UPDATE fk_devices SET last_seen = 0")
+    assert cli.push_test(db, s) == 0
+    assert capsys.readouterr().out.strip() == "No devices registered."
+    assert not db.all("SELECT 1 FROM fk_devices")
+
+
 def test_push_test_says_when_no_phone_is_registered(phone, capsys):
     _, db = phone
     assert cli.push_test(db, config.load()) == 0
@@ -400,7 +412,7 @@ def test_a_piece_is_given_a_photo_from_the_phone(phone):
     assert client.get(photo).headers["content-type"] == "image/jpeg"
     for bad in ("not base64!", base64.b64encode(b"not a photo").decode()):
         refused = client.put(url, json={"image": bad})
-        assert (refused.status_code, refused.json()["error"]) == (400, "That is not a photo.")
+        assert (refused.status_code, refused.json()["error"]) == (400, api_module.PHOTO_HELP)
     assert client.put(url, json={"image": "A" * 33_333_340}).status_code == 413
     assert client.get("/api/v1/collection/K2").json()["photo"] == photo
     missing = client.put("/api/v1/collection/K9/photo", json={"image": ""})

@@ -22,5 +22,6 @@
 <form class="row" method="post" id="photo" action="{{ upload }}" enctype="multipart/form-data">
   {{ fkp.file("file", 'Replace it with' if i.photo else 'Add one', "image/*", true) }}
   {{ fkp.button("Save photo") }}
+  <p class="small">{{ photo_help }}</p>
 </form>
 {% endblock %}
