@@ -21,7 +21,7 @@ build_run() { # <tag> <commit>
 
 # The URL of the open pull request from the repository's own branch at a commit, or nothing.
 own_pull_request() { # <branch> <commit>
-	gh pr list --head "$1" --state open --limit 100 --json url,isCrossRepository,headRefOid \
+	gh pr list --head "$1" --base main --state open --limit 100 --json url,isCrossRepository,headRefOid \
 		--jq "[.[] | select(.isCrossRepository == false and .headRefOid == \"$2\") | .url][0] // empty"
 }
 

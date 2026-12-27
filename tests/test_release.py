@@ -17,6 +17,9 @@ if [[ "$1 $2" == "pr create" ]]; then
     [[ -n "$GH_CREATED" ]]
     exit
 fi
+if [[ "$1 $2" == "pr list" && " $* " == *" --base main "* ]]; then
+    GH_ANSWER="$(jq 'map(select(.baseRefName == "main"))' <<<"$GH_ANSWER")"
+fi
 while [[ "$1" != "--jq" ]]; do shift; done
 jq -r "$2" <<<"$GH_ANSWER"
 """
@@ -46,8 +49,8 @@ def call(tmp_path, answer, *args, created=""):
     return done, asked.read_text(encoding="utf-8")
 
 
-def pull(url, commit=HEAD, cross=False):
-    return {"url": url, "headRefOid": commit, "isCrossRepository": cross}
+def pull(url, commit=HEAD, cross=False, base="main"):
+    return {"url": url, "headRefOid": commit, "isCrossRepository": cross, "baseRefName": base}
 
 
 def release(tmp_path, answer, **more):
@@ -60,6 +63,12 @@ def test_the_pull_request_a_run_before_opened_is_found_again(tmp_path):
     done, asked = release(tmp_path, listed)
     assert (done.returncode, done.stdout) == (0, "own\n")
     assert "pr create" not in asked
+
+
+def test_only_a_pull_request_into_main_is_reused(tmp_path):
+    done, asked = release(tmp_path, [pull("other", base="next"), pull("own")])
+    assert (done.returncode, done.stdout) == (0, "own\n")
+    assert "--base main" in asked and "pr create" not in asked
 
 
 def test_without_its_own_pull_request_it_opens_one(tmp_path):
