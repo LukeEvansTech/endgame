@@ -16,7 +16,18 @@ from fastapi import Path as InPath
 from fastapi import Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, guard, images, mail, metrics, pages, runs, scheduler, verdict
+from fieldkit import (
+    design,
+    guard,
+    images,
+    mail,
+    metrics,
+    pages,
+    people,
+    runs,
+    scheduler,
+    verdict,
+)
 from fieldkit.db import DB
 
 from . import collection, groupbuys, phone, read_sizes, sweep
@@ -39,6 +50,7 @@ TABS = [
     ("likes", "Likes", "/likes"),
     ("runs", "Runs", "/runs"),
     ("notifications", "Notifications", "/notifications"),
+    ("settings", "Settings", "/settings"),
 ]
 
 
@@ -456,6 +468,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         )
 
     pages.notifications_page(app, tpl, db=db, context=lambda _request: base("notifications"))
+    # The owner of ENDGAME_MAIL_TO starts opted in to the email, anybody else opted out.
+    people.mount(app, tpl, db=db, common=s.common, context=lambda _request: base("settings"))
 
     @app.get("/log")
     def old_log():
