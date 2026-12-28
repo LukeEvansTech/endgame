@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, design, images, mail, notify, runs, seen, verdict
+from fieldkit import collect, design, images, mail, notify, people, runs, seen, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -295,9 +295,9 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     closing: list[dict] | None = None,
 ) -> str:
     """Mail the picks and the rest, or the weekly heartbeat when both are empty; 'sent',
-    'off' or 'failed: <reason>'."""
+    'off', ``people.NOBODY`` when only the alert was wanted, or 'failed: <reason>'."""
     c = s.common
-    if not c.mail_on:
+    if not people.ready(c):
         return "off"
     day = dt.datetime.now(ZoneInfo(c.timezone))
     heading = f"{len(picks)} for you, {len(rest)} other new"
@@ -359,12 +359,16 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
     ]
     lines += [f"{r['name']}  {r['price']}  {r['url']}" for r in picks + rest]
     text = "\n".join([subject, ""] + notes + lines)
-    result = mail.send(
-        c.smtp_host, c.smtp_port, c.mail_from, c.mail_to, subject, html, text, photos, "Endgame"
-    )
-    # With common=, a mail that failed is one quiet alert until one has gone out.
-    notify.keep(db, subject, "", result, link=c.link("/"), common=c)
-    if result == "sent" and picks:
+    result = people.NOBODY
+    to = people.addressed(db, c)  # whoever opted in, as of now
+    if to.mail_on:
+        result = mail.send(
+            *(c.smtp_host, c.smtp_port, c.mail_from, to.mail_to),
+            *(subject, html, text, photos, "Endgame"),
+        )
+        # With common=, a mail that failed is one quiet alert until one has gone out.
+        notify.keep(db, subject, "", result, link=c.link("/"), common=c)
+    if result in ("sent", people.NOBODY) and picks:
         first, extra = picks[0], len(picks) - 1
         title, body, button = notify.compose(
             "New for you",
@@ -384,6 +388,9 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
             open=f"listings/{first['id']}",
         )
         log.info("alert: %s", pushed)
+        reached = getattr(pushed, "took", False)  # a phone has it, whatever the channels said
+        if result == people.NOBODY and pushed.startswith("failed") and not reached:
+            return pushed  # it was all there was to send, so the listings stay new
     return result
 
 
@@ -415,7 +422,8 @@ def heartbeat(db: DB, s: Settings) -> str:
     """On a Monday with nothing to show, one short mail a week says the watch still runs."""
     day = dt.datetime.now(ZoneInfo(s.common.timezone))
     week = f"{day.isocalendar().year}-{day.isocalendar().week}"
-    if not s.common.mail_on or day.weekday() != 0 or db.get(HEARTBEAT, "") == week:
+    on = people.addressed(db, s.common).mail_on
+    if not on or day.weekday() != 0 or db.get(HEARTBEAT, "") == week:
         return "nothing new"
     result = send(db, s, [], [])
     if result == "sent":
@@ -487,7 +495,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             result = heartbeat(db, s)
         else:
             result = "nothing read"
-        if result == "sent":
+        if result in ("sent", people.NOBODY):
             ids = [(runs.now(), r["id"]) for r in picks + rest]
             with db.tx() as c:
                 c.executemany("UPDATE listings SET mailed = ? WHERE id = ?", ids)
@@ -496,7 +504,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         for name, keys in read.items():
             if sample:
                 break
-            if result in ("sent", "nothing new") or not seen.baselined(db, name):
+            if result in ("sent", "nothing new", people.NOBODY) or not seen.baselined(db, name):
                 seen.commit(db, name, [k for k in keys if (name, k) not in held])
         # Held and dropped listings are on the Runs page. "off" stays as it is: the last-success
         # gauge (web.py) looks for that one word.
