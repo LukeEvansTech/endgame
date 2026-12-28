@@ -23,6 +23,12 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
 Every shop is read from its Shopify product feed (`endgame/sources.py`). Without
 `ENDGAME_LLM_URL` new listings are still mailed, unranked.
 
+The Runs page, and a log line at the end of each sweep, count the reads of `sources.fetch` by size
+after decompression, shop feeds and other pages apart, and the reads stopped at the byte limit. A
+size range ends at 250 kB, 500 kB, 1 MB, 2 MB, 4 MB, 8 MB or 20 MB. The counts hold no address or
+content. They start again with the app, and a sweep run from the command line has its own. Pages
+read through fieldkit's `collect.http_get` are not in them.
+
 Built on [fieldkit](https://github.com/LukeEvansTech/fieldkit).
 
 ## Keyboard calendar

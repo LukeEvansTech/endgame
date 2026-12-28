@@ -128,7 +128,7 @@ def vendor(shop: str, today: str, catalogs: dict) -> list[dict]:
     products = (
         catalogs[base]
         if shop in (KB, PT)
-        else json.loads(sources.fetch(base + "/products.json?limit=250"))["products"]
+        else json.loads(sources.fetch(base + "/products.json?limit=250", sources.FEED))["products"]
     )
     if not products:
         raise ValueError("missing products")

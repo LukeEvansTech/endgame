@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from fieldkit import design, guard, images, mail, metrics, pages, runs, scheduler, verdict
 from fieldkit.db import DB
 
-from . import collection, groupbuys, phone, sweep
+from . import collection, groupbuys, phone, read_sizes, sweep
 from .config import Settings
 from .db import open_db
 
@@ -432,6 +432,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                 "collection": db.one("SELECT COUNT(*) n FROM collection")["n"],
                 "listings": db.one("SELECT COUNT(*) n FROM listings")["n"],
             },
+            "sizes": read_sizes.text().splitlines() if read_sizes.summary() else [],
         }
 
     pages.runs_page(
