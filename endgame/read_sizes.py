@@ -12,6 +12,7 @@ pin that has it, import that one instead and delete this file: it counts ``colle
 
 from __future__ import annotations
 
+import re
 import threading
 from bisect import bisect_left
 from typing import TypedDict
@@ -20,6 +21,9 @@ from typing import TypedDict
 # bytes, as the limit is: a feed that fits in 4 MB is counted at or below 4,000,000.
 EDGES = (250_000, 500_000, 1_000_000, 2_000_000, 4_000_000, 8_000_000, 20_000_000)
 _ENDS: tuple[int | None, ...] = (*EDGES, None)
+OTHER = "other"  # a read whose label is not of the form below, or came after MAX_LABELS
+MAX_LABELS = 20
+_LABEL = re.compile(r"[A-Za-z][A-Za-z0-9 _-]{0,29}")  # no dot, colon or slash, so no address
 
 
 class Sizes(TypedDict):
@@ -38,9 +42,14 @@ _lock = threading.Lock()
 
 def record(size: int | None, label: str) -> None:
     """Count one read of ``size`` bytes, or one stopped at its limit when ``size`` is None.
-    ``label`` is a word or two written in the code. Safe from any thread."""
+    ``label`` is a word or two written in the code: up to 30 letters, digits, spaces, ``_`` or
+    ``-``, starting with a letter. Any other is counted as ``other``. Safe from any thread."""
     place = len(EDGES) + 1 if size is None else bisect_left(EDGES, size)
+    if not isinstance(label, str) or not _LABEL.fullmatch(label):
+        label = OTHER
     with _lock:
+        if label not in _counts and len(_counts) >= MAX_LABELS:
+            label = OTHER
         _counts.setdefault(label, [0] * (len(EDGES) + 2))[place] += 1
 
 

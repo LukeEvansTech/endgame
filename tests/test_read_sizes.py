@@ -131,7 +131,7 @@ def test_a_shop_feed_the_calendar_reads_is_counted_with_the_feeds(answers):
     assert counted(sources.FEED) == ({FIRST: 1}, 0)
 
 
-@pytest.mark.parametrize("place, edge", enumerate(read_sizes.EDGES))
+@pytest.mark.parametrize("place, edge", list(enumerate(read_sizes.EDGES)))
 def test_a_bucket_ends_with_its_largest_size(place, edge):
     after = [*read_sizes.EDGES, None][place + 1]
     read_sizes.record(edge, "page")
@@ -146,6 +146,20 @@ def test_the_first_and_the_last_bucket_are_written_out():
     assert read_sizes.text() == (
         "page: 0 kB to 250 kB: 1, 500 kB to 1 MB: 1, over 20 MB: 1, stopped at the limit: 1"
     )
+
+
+@pytest.mark.parametrize("label", ["", "shop.example", "https://shop.example/a", "a" * 31, None])
+def test_a_label_of_another_form_is_counted_as_other(answers, label):
+    answers.append(b"whole")
+    assert sources.fetch("https://shop.example/feed", label) == b"whole"
+    assert list(read_sizes.summary()) == [read_sizes.OTHER]
+
+
+def test_the_number_of_labels_is_capped():
+    for n in range(read_sizes.MAX_LABELS + 5):
+        read_sizes.record(1, f"feed {n}")
+    assert len(read_sizes.summary()) == read_sizes.MAX_LABELS + 1
+    assert counted(read_sizes.OTHER) == ({FIRST: 5}, 0)
 
 
 def test_reads_on_several_threads_are_all_counted(answers, monkeypatch):
