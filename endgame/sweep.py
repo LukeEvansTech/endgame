@@ -23,7 +23,7 @@ from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL import Image
 
-from . import collection, groupbuys, judge, sources
+from . import collection, groupbuys, judge, read_sizes, sources
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -511,4 +511,5 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             # on the age of the last success is the net under it.
             notify.crashed(db, s.common, e)
         runs.finish(db, run_id, status="failed", error=type(e).__name__)
+    log.info("reads by size since the start: %s", read_sizes.text())
     return run_id
