@@ -1,12 +1,15 @@
 """Keyboard calendars use synthetic projects and dates."""
 
+import datetime as dt
 import json
 import sqlite3
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
-from endgame import boards, config, groupbuys, web
+from endgame import boards, config, groupbuys, sweep, web
 from endgame.db import open_db
 from fastapi.testclient import TestClient
+from fieldkit import collect, runs
 from test_app import BASE, TODAY, buy, day
 
 
@@ -33,6 +36,7 @@ def test_shop_windows_do_not_treat_a_delivery_estimate_as_a_launch(monkeypatch):
     assert boards.window("Dec 15th, 2026 – Jan 15th, 2027") == ("2026-12-15", "2027-01-15")
     assert boards.window("Expected delivery Q2 2027") == ("", "")
     product = {
+        "id": 1,
         "title": "Example Keyboard Kit (Group Buy)",
         "handle": "example",
         "product_type": "Keyboard Kit",
@@ -42,7 +46,7 @@ def test_shop_windows_do_not_treat_a_delivery_estimate_as_a_launch(monkeypatch):
     catalogs = {
         boards.SHOPS[boards.PT][0]: [
             product,
-            product | {"title": "Example Keyboard Kit Addons (Group Buy)"},
+            product | {"id": 2, "title": "Example Keyboard Kit Addons (Group Buy)"},
         ]
     }
     page = b"Group Buy start date:&nbsp;<time>Dec 24, 2026</time> Group Buy end date: Jan 4, 2027"
@@ -168,3 +172,122 @@ def test_filters_and_rating_follow_a_board_from_interest_to_sale(calendar):
     groupbuys.combine(db, {boards.PT: []}, day(0))
     assert "Example TKL" not in client.get(path).text
     assert not groupbuys.find(db, TODAY, s.regions, "mine")
+
+
+def listing(name, age=0, **more):
+    """A product in a shop's feed, published ``age`` days ago."""
+    base = {"id": name, "title": name, "handle": boards.identity(name), "product_type": "Switches"}
+    return base | {"tags": [], "published_at": day(-age)} | more
+
+
+def switches(count):
+    return [listing(f"Switch {n}") for n in range(count)]
+
+
+def kit(name, age=300):
+    """A board on sale at KBDfans from a week ago to a month from now."""
+    start, end = (f"{TODAY + dt.timedelta(days=n):%b %d, %Y}" for n in (-7, 30))
+    more = {"tags": ["Live", "Group Buy"], "body_html": f"{start} - {end}"}
+    return listing(name, age, product_type="Keyboard", **more)
+
+
+def serve(monkeypatch, feed, broken=0):
+    """A shop's feed, cut into pages as Shopify does. Page ``broken`` is refused. Returns the
+    numbers of the pages asked for."""
+    asked = []
+
+    def fetch(url, _label=""):
+        query = dict(parse_qsl(urlsplit(url).query))
+        size, number = int(query["limit"]), int(query.get("page", 1))
+        asked.append(number)
+        if number == broken:
+            raise collect.CollectError("HTTP 429")
+        return json.dumps({"products": feed[size * (number - 1) : size * number]}).encode()
+
+    monkeypatch.setattr(boards.sources, "fetch", fetch)
+    return asked
+
+
+def gone(db):
+    return {r["name"]: r["gone"] for r in db.all("SELECT name, gone FROM buys")}
+
+
+def sweep_kb(db, monkeypatch, feed, broken=0, first=None):
+    """One sweep's read of KBDfans. The shop's own read hands over the first page, which is
+    ``first`` when the feed has changed since."""
+    if not db.get("keyboard_feeds", {}):  # as after a tracker's first read
+        db.put("keyboard_feeds", {groupbuys.KEYBOARDS: []})
+    asked = serve(monkeypatch, feed, broken)
+    catalogs = {boards.SHOPS[boards.KB][0]: (first or feed)[: boards.PAGE]}
+    monkeypatch.setattr(
+        groupbuys, "trackers", lambda _: {boards.KB: boards.readers(catalogs)[boards.KB]}
+    )
+    monkeypatch.setattr(sweep.images, "download", lambda *_, **__: "")
+    run_id = runs.start(db, "test")
+    sweep.read_buys(db, config.load(), run_id, 0, catalogs)
+    row = db.one("SELECT count, error, partial FROM run_sources WHERE run_id = ?", run_id)
+    return asked, tuple(row)
+
+
+@pytest.mark.parametrize("before, pages", [(249, [2]), (250, [2]), (600, [2, 3])])
+def test_a_board_past_the_first_250_products_is_read_and_not_retired(
+    calendar, monkeypatch, before, pages
+):
+    _, db = calendar
+    sweep_kb(db, monkeypatch, [kit("Example 65")])
+    assert gone(db) == {"Example 65": 0}
+    asked, row = sweep_kb(db, monkeypatch, switches(before) + [kit("Example 65")])
+    assert asked == pages
+    assert row == (1, None, 0)
+    assert gone(db) == {"Example 65": 0}
+    sweep_kb(db, monkeypatch, switches(before + 1))  # the whole feed, without it
+    assert gone(db) == {"Example 65": 1}
+
+
+def test_a_product_withdrawn_between_two_pages_cannot_hide_a_board(calendar, monkeypatch):
+    _, db = calendar
+    before = switches(250) + [kit("Example 65"), listing("Last")]
+    sweep_kb(db, monkeypatch, before)
+    # With two gone the board is the 249th, on neither page.
+    assert sweep_kb(db, monkeypatch, before[2:], first=before) == ([2], (0, None, 1))
+    assert gone(db) == {"Example 65": 0}
+    # One published in between moves the rest down: read twice, counted once.
+    before = switches(249) + [kit("Example 65"), listing("Last")]
+    after = [listing("Newest"), *before]
+    assert sweep_kb(db, monkeypatch, after, first=before) == ([2], (1, None, 0))
+
+
+def test_a_failed_later_page_is_a_failed_read_and_retires_nothing(calendar, monkeypatch):
+    _, db = calendar
+    sweep_kb(db, monkeypatch, [kit("Example 65")])
+    feed = switches(250) + [kit("Example 65")]
+    assert sweep_kb(db, monkeypatch, feed, broken=2)[1] == (None, "CollectError", 0)
+    assert gone(db) == {"Example 65": 0}
+
+
+@pytest.mark.parametrize("limit, value, asked", [("PAGES", 2, [2]), ("SECONDS", -1, [])])
+def test_a_read_a_limit_cut_is_partial_and_retires_nothing(
+    calendar, monkeypatch, limit, value, asked
+):
+    _, db = calendar
+    sweep_kb(db, monkeypatch, [kit("Example 65")])
+    monkeypatch.setattr(boards, limit, value)
+    feed = [kit("New 75"), *switches(600), kit("Example 65")]
+    for _ in range(2):  # a second cut read keeps it too
+        assert sweep_kb(db, monkeypatch, feed) == (asked, (1, None, 1))
+        assert gone(db) == {"Example 65": 0, "New 75": 0}
+
+
+def test_a_shop_read_by_age_stops_at_the_page_that_passes_it(monkeypatch):
+    feed = switches(300) + [listing(f"Old {n}", age=101) for n in range(500)]
+    asked = serve(monkeypatch, feed)
+    assert boards.vendor(boards.UNI, day(0), {}) == []
+    assert asked == [1, 2]
+
+
+def test_a_board_kept_from_an_earlier_read_is_not_counted_as_seen(calendar):
+    """So no mail and no reminder goes out for a board this sweep did not read."""
+    _, db = calendar
+    groupbuys.combine(db, {boards.KB: [board("Example 65")]}, day(0))
+    seen = groupbuys.combine(db, {boards.KB: boards.Cut([board("New 75")])}, day(0))
+    assert seen == {boards.identity("New 75")}

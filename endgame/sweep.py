@@ -23,7 +23,7 @@ from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL import Image
 
-from . import collection, groupbuys, judge, sources
+from . import boards, collection, groupbuys, judge, sources
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -216,7 +216,8 @@ def read_buys(
             log.warning("source %s failed: %s", source, type(e).__name__)
             runs.source(db, run_id, source, error=type(e).__name__)
             continue
-        runs.source(db, run_id, source, count=count, seconds=seconds)
+        partial = isinstance(buys, boards.Cut)
+        runs.source(db, run_id, source, count=count, seconds=seconds, partial=partial)
     if results:
         try:
             keys = groupbuys.combine(db, results, today)

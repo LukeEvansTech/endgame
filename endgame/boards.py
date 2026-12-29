@@ -6,6 +6,7 @@ import datetime as dt
 import html
 import json
 import re
+import time
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -30,6 +31,12 @@ GEEK = "https://geekhack.org/index.php?"
 MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*"
 DATE = rf"({MONTH})\s+(\d{{1,2}})(?:st|[nr]d|th)?(?:\s*,?\s*(20\d\d))?"
 WINDOW = re.compile(rf"{DATE}\s*(?:[-–—]|to)\s*{DATE}", re.I)
+PAGE = 250  # products in one page of a shop's feed, the most Shopify gives
+PAGES, SECONDS = 10, 120  # the most one shop's read may take; KBDfans fills two pages
+
+
+class Cut(list):
+    """The rows of a read that is not whole. What it lacks may still be listed: it retires nothing."""
 
 
 def plain(page: str) -> str:
@@ -123,16 +130,41 @@ def product_dates(shop: str, product: dict, url: str) -> tuple[str, str]:
     return window(text)
 
 
+def catalog(base: str, first: list[dict] | None, since: str) -> tuple[list[dict], bool]:
+    """A shop's products, newest first as its feed gives them, up to the page that goes past the
+    day ``since``, and whether the read may lack some of them. A page that fails raises. Each page
+    is asked for one product shorter than the last, so it starts inside the one before: when it
+    does not, products were withdrawn in between and others moved up past the read."""
+    late = time.monotonic() + SECONDS
+    products: list[dict] = []
+    for number in range(1, PAGES + 1):
+        size = PAGE + 1 - number
+        if number > 1 and time.monotonic() > late:
+            return products, True
+        if number == 1 and first is not None:  # the shop's own read has it already
+            page = first
+        else:
+            url = f"{base}/products.json?limit={size}" + (f"&page={number}" if number > 1 else "")
+            page = json.loads(sources.fetch(url, sources.FEED))["products"]
+        known = {p["id"] for p in products}
+        products += [p for p in page if p["id"] not in known]
+        if number > 1 and (not page or page[0]["id"] not in known):
+            return products, True
+        if len(page) < size or page[-1]["published_at"][:10] < since:
+            return products, False
+    return products, True
+
+
 def vendor(shop: str, today: str, catalogs: dict) -> list[dict]:
     base = SHOPS[shop][0]
-    products = (
-        catalogs[base]
-        if shop in (KB, PT)
-        else json.loads(sources.fetch(base + "/products.json?limit=250", sources.FEED))["products"]
+    cutoff = (dt.date.fromisoformat(today) - dt.timedelta(days=100)).isoformat()
+    products, cut = catalog(
+        base,
+        catalogs[base] if shop in (KB, PT) else None,
+        "" if shop == KB else cutoff,  # KBDfans tags what is live, whatever its age
     )
     if not products:
         raise ValueError("missing products")
-    cutoff = (dt.date.fromisoformat(today) - dt.timedelta(days=100)).isoformat()
     out = []
     for p in products:
         title, tags = p["title"], p["tags"]
@@ -173,7 +205,7 @@ def vendor(shop: str, today: str, catalogs: dict) -> list[dict]:
                 raise ValueError("missing live group buy dates")
             continue
         out.append(entry(name, url, dates, today, image=pic, shop=shop, interest=interest))
-    return out
+    return Cut(out) if cut else out
 
 
 def updates(today: str) -> list[dict]:
@@ -355,7 +387,7 @@ def merge(previous: list[dict], feeds: dict[str, list[dict]], fresh: set[str]) -
                 ),
                 "vendors": list(shops.values()),
                 "image": next((r["image"] for r in rows if r["image"]), ""),
-                "fresh": owner in fresh,
+                "fresh": owner in fresh and not best.get("kept"),
                 "baseline": best.get("baseline", False),
             }
         )

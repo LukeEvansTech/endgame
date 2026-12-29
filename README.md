@@ -46,8 +46,12 @@ Built on [fieldkit](https://github.com/LukeEvansTech/fieldkit).
 Each sweep keeps KeycapLendar for keysets. It reads keyboard dates from ProtoTypist,
 KBDfans and its project updates, UniKeys, Divinikey, alexotos, KeyAtlas and KeebTracker.
 It checks the front pages of Geekhack's Interest Checks and Group Buys boards for
-keyboard topics. A forum sale needs a dated window in its title. Shop feeds cover the
-latest 250 products. A listing outside these pages or without recognizable dates can be missed.
+keyboard topics. A forum sale needs a dated window in its title. A listing
+outside these pages or without recognizable dates can be missed.
+
+KBDfans' feed is read to its end, the other shops' back to the last 100 days. A read stops after
+10 pages of 250 products or two minutes, or when products withdrawn between two pages leave a gap.
+The Runs page then shows it as partial, and no board is taken off the list for being absent from it.
 
 A shared shop link or matching board name joins reports. Prefer ProtoTypist's UK dates
 and closed status, then direct vendor dates, then trackers. An undated alexotos buy
