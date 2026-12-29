@@ -4,9 +4,10 @@ import json
 import sqlite3
 
 import pytest
-from endgame import boards, config, groupbuys, web
+from endgame import boards, config, groupbuys, sweep, web
 from endgame.db import open_db
 from fastapi.testclient import TestClient
+from fieldkit import collect, runs
 from test_app import BASE, TODAY, buy, day
 
 
@@ -168,3 +169,94 @@ def test_filters_and_rating_follow_a_board_from_interest_to_sale(calendar):
     groupbuys.combine(db, {boards.PT: []}, day(0))
     assert "Example TKL" not in client.get(path).text
     assert not groupbuys.find(db, TODAY, s.regions, "mine")
+
+
+def shop_page(count, name="", tags=("Live", "Group Buy")):
+    """One page of a shop's feed: switches, and last a board when it is given a name."""
+    rows = [
+        {
+            "title": f"Switch {n}",
+            "handle": f"switch-{n}",
+            "product_type": "Switches",
+            "tags": [],
+            "published_at": day(0),
+        }
+        for n in range(count - bool(name))
+    ]
+    if name:
+        kit = {"title": name, "handle": "last", "product_type": "Keyboard", "tags": list(tags)}
+        rows.append(kit | {"published_at": day(-300), "body_html": "Dec 23, 2026 - Jan 23, 2027"})
+    return rows
+
+
+def serve(monkeypatch, pages):
+    """The feed's pages by number; a page that is an error is raised. Returns the numbers asked."""
+    asked = []
+
+    def fetch(url, _label=""):
+        number = int(url.partition("&page=")[2] or 1)
+        asked.append(number)
+        if isinstance(pages[number], Exception):
+            raise pages[number]
+        return json.dumps({"products": pages[number]}).encode()
+
+    monkeypatch.setattr(boards.sources, "fetch", fetch)
+    return asked
+
+
+def gone(db):
+    return {r["name"]: r["gone"] for r in db.all("SELECT name, gone FROM buys")}
+
+
+def sweep_kb(db, monkeypatch, pages):
+    """One sweep's read of KBDfans, whose first page the shop's own read hands over."""
+    if not db.get("keyboard_feeds", {}):  # as after a tracker's first read
+        db.put("keyboard_feeds", {groupbuys.KEYBOARDS: []})
+    asked = serve(monkeypatch, pages)
+    catalogs = {boards.SHOPS[boards.KB][0]: pages[1]}
+    monkeypatch.setattr(
+        groupbuys, "trackers", lambda _: {boards.KB: boards.readers(catalogs)[boards.KB]}
+    )
+    monkeypatch.setattr(sweep.images, "download", lambda *_, **__: "")
+    run_id = runs.start(db, "test")
+    sweep.read_buys(db, config.load(), run_id, 0, catalogs)
+    row = db.one("SELECT count, error, partial FROM run_sources WHERE run_id = ?", run_id)
+    return asked, tuple(row)
+
+
+def test_a_board_past_the_first_250_products_is_read_and_not_retired(calendar, monkeypatch):
+    _, db = calendar
+    sweep_kb(db, monkeypatch, {1: shop_page(1, "Example 65")})
+    assert gone(db) == {"Example 65": 0}
+    asked, row = sweep_kb(db, monkeypatch, {1: shop_page(250), 2: shop_page(1, "Example 65")})
+    assert asked == [2] and row == (1, None, 0)
+    assert gone(db) == {"Example 65": 0}
+    sweep_kb(db, monkeypatch, {1: shop_page(250), 2: []})  # the whole feed, without it
+    assert gone(db) == {"Example 65": 1}
+
+
+def test_a_failed_later_page_is_a_failed_read_and_retires_nothing(calendar, monkeypatch):
+    _, db = calendar
+    sweep_kb(db, monkeypatch, {1: shop_page(1, "Example 65")})
+    broken = {1: shop_page(250), 2: collect.CollectError("HTTP 429")}
+    assert sweep_kb(db, monkeypatch, broken)[1] == (None, "CollectError", 0)
+    assert gone(db) == {"Example 65": 0}
+
+
+@pytest.mark.parametrize("limit, asked", [("PAGES", [2]), ("SECONDS", [])])
+def test_a_read_a_limit_cut_is_partial_and_retires_nothing(calendar, monkeypatch, limit, asked):
+    _, db = calendar
+    sweep_kb(db, monkeypatch, {1: shop_page(2, "Example 65")})
+    monkeypatch.setattr(boards, limit, 2 if limit == "PAGES" else -1)
+    long = {1: shop_page(250, "New 75"), 2: shop_page(250), 3: shop_page(1, "Example 65")}
+    long[1][-1]["handle"] = "new"
+    for _ in range(2):  # a second cut read keeps it too
+        assert sweep_kb(db, monkeypatch, long) == (asked, (1, None, 1))
+        assert gone(db) == {"Example 65": 0, "New 75": 0}
+
+
+def test_a_shop_read_by_age_stops_at_the_page_that_passes_it(monkeypatch):
+    old = shop_page(250, "Old 60")  # its last product is past the 100 days
+    asked = serve(monkeypatch, {1: shop_page(250), 2: old})
+    assert boards.vendor(boards.UNI, day(0), {}) == []
+    assert asked == [1, 2]

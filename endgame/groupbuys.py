@@ -236,7 +236,15 @@ def combine(db: DB, results: dict[str, list[dict]], today: str) -> set[str]:
         ]
     for source, rows in results.items():
         first = source not in saved and not (source == KEYBOARDS and previous)
-        saved[source] = [r | {"baseline": first} for r in rows]
+        kept = []
+        if isinstance(rows, boards.Cut):  # what it did not reach is kept as a failed read keeps it
+            shown = {a for r in rows for a in boards.aliases(r)}
+            kept = [
+                r | {"kept": True}
+                for r in saved.get(source, [])
+                if shown.isdisjoint(boards.aliases(r))
+            ]
+        saved[source] = [r | {"baseline": first} for r in rows] + kept
     merged = boards.merge(previous, saved, set(results))
     # An older forum post can outlive the sale. Do not turn a sold board back
     # into an interest check or announce the same sale again on its return.
