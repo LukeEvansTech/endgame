@@ -17,13 +17,13 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, design, images, mail, notify, people, runs, seen, verdict
+from fieldkit import collect, design, images, mail, notify, people, read_sizes, runs, seen, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL import Image
 
-from . import collection, groupbuys, judge, read_sizes, sources
+from . import collection, groupbuys, judge, sources
 from .config import Settings
 
 log = logging.getLogger(__name__)

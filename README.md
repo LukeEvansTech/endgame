@@ -33,11 +33,11 @@ Everybody starts with it on, from the first time they open the app. An address i
 the email even before its owner opens it.
 With that setting empty, the email goes to whoever has it on.
 
-The Runs page, and a log line at the end of each sweep, count the reads of `sources.fetch` by size
-after decompression, shop feeds and other pages apart, and the reads stopped at the byte limit. A
-size range ends at 250 kB, 500 kB, 1 MB, 2 MB, 4 MB, 8 MB or 20 MB. The counts hold no address or
-content. They start again with the app, and a sweep run from the command line has its own. Pages
-read through fieldkit's `collect.http_get` are not in them.
+The Runs page, and a log entry at the end of each sweep, count reads by size after any
+decompression, and the reads stopped at the byte limit. Reads of `sources.fetch` are under
+`shop feed` or `page`, and those of fieldkit's `collect.http_get` under `feed`. A size range ends at
+250 kB, 500 kB, 1 MB, 2 MB, 4 MB, 8 MB or 20 MB. The counts hold no address or content. They start
+again with the app, and a sweep run from the command line has its own.
 
 Built on [fieldkit](https://github.com/LukeEvansTech/fieldkit).
 

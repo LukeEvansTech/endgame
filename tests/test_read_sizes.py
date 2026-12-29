@@ -1,4 +1,5 @@
-"""Each read of a shop feed or a page is counted by its size, and nothing else about it is kept."""
+"""Each read of a shop feed or a page, by this app or by fieldkit, is counted once by its size, and
+nothing else about it is kept."""
 
 import gzip
 import http.server
@@ -6,12 +7,13 @@ import json
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 
 import pytest
-from endgame import boards, read_sizes, sources, sweep
+from endgame import boards, groupbuys, sources, sweep
 from endgame.web import create_app
 from fastapi.testclient import TestClient
-from fieldkit import collect
+from fieldkit import collect, read_sizes
 from test_app import BASE, env
 
 __all__ = ["env"]  # the fixture, used by name
@@ -196,3 +198,33 @@ def test_the_runs_page_and_the_log_show_the_sizes_of_a_sweep(env, answers, monke
     said = "shop feed: 0 kB to 250 kB: 1, stopped at the limit: 0"
     assert f"reads by size since the start: {said}" in caplog.messages
     assert f"Reads by size since the app started, {said}." in client.get("/runs").text
+
+
+def test_reads_by_fieldkit_and_by_the_app_are_each_counted_once(env, answers, monkeypatch, caplog):
+    s, db, _ = env
+    # fieldkit's own reader, without curl and with its network calls replaced.
+    monkeypatch.setattr(collect.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(collect.net, "open_public", lambda *_a, **_kw: nullcontext())
+    monkeypatch.setattr(collect.net, "read_public", lambda *_a, **_kw: b"[]")
+    answers += [b'{"products": []}', b"a page"]
+
+    def shop():
+        sources.fetch("https://shop.example/products.json", sources.FEED)
+        sources.fetch("https://shop.example/news")
+        return [collect.Item("7", "A Board", "https://shop.example/7")]
+
+    def buys(_today):
+        return json.loads(collect.http_get("https://list.example/buys"))
+
+    monkeypatch.setattr(sweep.sources, "jobs", lambda _catalogs: [("Shop", shop)])
+    monkeypatch.setattr(groupbuys, "read", buys)
+    with caplog.at_level(logging.INFO, logger="endgame.sweep"):
+        sweep.run(db, s)
+    assert list(read_sizes.summary()) == [read_sizes.LABEL, sources.PAGE, sources.FEED]
+    for label in read_sizes.summary():
+        assert counted(label) == ({FIRST: 1}, 0)
+    said = read_sizes.text()
+    assert f"reads by size since the start: {said}" in caplog.messages
+    page = TestClient(create_app(s, db), base_url=BASE).get("/runs").text
+    for line in said.splitlines():
+        assert page.count(f"Reads by size since the app started, {line}.") == 1

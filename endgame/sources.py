@@ -8,9 +8,7 @@ import time
 from typing import Callable
 
 from curl_cffi import requests as browser
-from fieldkit import collect, net
-
-from . import read_sizes
+from fieldkit import collect, net, read_sizes
 
 # Say who is asking; a shop that refuses this client is not read at all.
 UA = "endgame/1 (+https://github.com/LukeEvansTech/endgame)"
@@ -41,7 +39,8 @@ SHOPS = [
 # Shopify limits one address across all its shops, and answers a quick run of reads with 429.
 # 2 s apart drew none in five sweeps' worth of reads; 8 s was most of a sweep.
 PAUSE = 2
-FEED, PAGE = "shop feed", "page"  # what ``read_sizes`` counts a read under
+# What ``read_sizes`` counts a read of ``fetch`` under; one of ``collect.http_get`` is a "feed".
+FEED, PAGE = "shop feed", "page"
 
 
 def fetch(url: str, label: str = PAGE) -> bytes:

@@ -24,13 +24,14 @@ from fieldkit import (
     metrics,
     pages,
     people,
+    read_sizes,
     runs,
     scheduler,
     verdict,
 )
 from fieldkit.db import DB
 
-from . import collection, groupbuys, phone, read_sizes, sweep
+from . import collection, groupbuys, phone, sweep
 from .config import Settings
 from .db import open_db
 
