@@ -149,21 +149,13 @@ def photo_links(db: DB, links: dict) -> int:
         for k, v in links.items()
     ):
         raise ValueError("expected record ids mapped to https links")
-    changed = 0
-    for k, v in links.items():
-        old = db.one("SELECT url, photo FROM piece_photos WHERE id = ?", k)
-        if old and old["photo"] and not old["url"]:
-            continue
-        if old is None or old["url"] != v:
-            db.run(
-                "INSERT INTO piece_photos (id, url) VALUES (?, ?)"
-                " ON CONFLICT(id) DO UPDATE SET url = excluded.url"
-                " WHERE url != '' OR photo = ''",  # an upload may have landed since the read
-                k,
-                v,
-            )
-            changed += 1
-    return changed
+    with db.tx() as c:
+        return c.executemany(
+            "INSERT INTO piece_photos (id, url) VALUES (?, ?)"
+            " ON CONFLICT(id) DO UPDATE SET url = excluded.url"
+            " WHERE url != excluded.url AND (url != '' OR photo = '')",
+            links.items(),
+        ).rowcount
 
 
 def set_photo(db: DB, piece: str, name: str) -> None:

@@ -482,10 +482,10 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         return RedirectResponse("/runs", status_code=301)
 
     @app.post("/import")
-    async def import_data(kind: str = Form("collection"), file: UploadFile | None = None):
+    def import_data(kind: str = Form("collection"), file: UploadFile | None = None):
         if file is None:
             raise HTTPException(400, "no file")
-        raw = await file.read(MAX_UPLOAD + 1)
+        raw = file.file.read(MAX_UPLOAD + 1)
         if len(raw) > MAX_UPLOAD:
             raise HTTPException(413, "file too large")
         try:

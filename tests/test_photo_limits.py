@@ -1,12 +1,16 @@
 """How large a photo may be, and how often a photo link is tried. Every record is made up."""
 
+import asyncio
 import base64
 import io
 import json
+import sqlite3
 import struct
 import warnings
 import zlib
+from contextlib import closing
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from endgame import collection, config, sweep, web
@@ -159,6 +163,65 @@ def test_a_try_is_recorded_before_the_download_so_one_that_never_ends_counts(app
     collection.photo_links(db, {"K2": NEWER})
     start(app)  # the link is left alone, and the others are fetched
     assert asked == [NEWER] and stored(db, "K2") == ("b.jpg", NEWER)
+
+
+def test_photo_links_count_only_changes_in_one_transaction(app):
+    _, db = app
+    collection.photo_links(db, {"same": LINK, "replace": LINK})
+    db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url")
+    collection.set_photo(db, "manual", "mine.jpg")
+    new = {f"P{i}": f"https://img.example.test/{i}.png" for i in range(100)}
+    links = new | {"same": LINK, "replace": NEWER, "manual": NEWER}
+    with patch.object(db, "tx", wraps=db.tx) as transactions:
+        assert collection.photo_links(db, links) == 101
+        transactions.assert_called_once_with()
+    assert dict(db.all("SELECT id, url FROM piece_photos")) == links | {"manual": ""}
+    assert stored(db, "replace") == ("shop.jpg", LINK)
+    assert stored(db, "manual") == ("mine.jpg", "")
+    assert collection.photo_links(db, links) == 0
+
+
+def test_import_runs_off_the_event_loop_and_commits_before_fetching(app, monkeypatch):
+    s, _ = app
+    client = start(app)
+    links = {"K1": LINK, "K2": NEWER}
+    asked = []
+    save = collection.photo_links
+
+    def save_off_loop(db, data):
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        return save(db, data)
+
+    def download(url, _img_dir, referer=""):
+        assert referer == url
+        with closing(sqlite3.connect(s.common.db_path)) as other:
+            assert dict(other.execute("SELECT id, url FROM piece_photos")) == links
+        asked.append(url)
+        return ""
+
+    monkeypatch.setattr(collection, "photo_links", save_off_loop)
+    monkeypatch.setattr(web.images, "download", download)
+    files = {"file": ("photos.json", json.dumps(links))}
+    loaded = client.post("/import", data={"kind": "photos"}, files=files, follow_redirects=False)
+    assert loaded.status_code == 303 and sorted(asked) == sorted(links.values())
+
+
+def test_a_failed_photo_import_rolls_back_and_fetches_nothing(app, monkeypatch):
+    _, db = app
+    client = start(app)
+    asked = downloads(monkeypatch)
+    collection.photo_links(db, {"K1": LINK})  # still owed even if the import rolls back
+    db.run(
+        "CREATE TRIGGER refuse_link BEFORE INSERT ON piece_photos "
+        "WHEN NEW.id = 'K3' BEGIN SELECT RAISE(ABORT, 'bad link'); END"
+    )
+    links = {"K1": NEWER, "K2": LINK, "K3": LINK, "K4": LINK}
+    files = {"file": ("photos.json", json.dumps(links))}
+    with pytest.raises(sqlite3.IntegrityError, match="bad link"):
+        client.post("/import", data={"kind": "photos"}, files=files)
+    assert dict(db.all("SELECT id, url FROM piece_photos")) == {"K1": LINK}
+    assert not asked
 
 
 def test_a_failed_link_is_tried_at_the_next_start_or_load_and_three_times_at_most(
