@@ -414,11 +414,13 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         run_now="/runs/now" if s.watch_on else None,
         status=None if s.watch_on else lambda _request: [off],
     )
+
+    def job(trigger: str) -> bool:
+        """The sweep takes the lock itself; 0 back means another sweep holds it."""
+        return bool(sweep.run(db, s, trigger))
+
     if s.watch_on:
-        # The sweep takes the lock itself; 0 back means another sweep holds it.
-        pages.run_now(
-            app, start=lambda t: runs.begin(db, lambda trigger: bool(sweep.run(db, s, trigger)), t)
-        )
+        pages.run_now(app, start=lambda trigger: runs.begin(db, job, trigger))
 
     pages.notifications_page(app, tpl, db=db, context=lambda _request: base("notifications"))
     people.mount(
@@ -476,7 +478,13 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         # Photos owed from a load that a restart cut short.
         threading.Thread(target=photos.fetch, args=(db, s.img_dir), daemon=True).start()
     if start_scheduler and s.watch_on:
-        scheduler.start(s.schedule, s.common.timezone, lambda: sweep.run(db, s), "sweep")
+        # Waits for a sweep someone started by hand, instead of losing the scheduled one.
+        scheduler.start(
+            s.schedule,
+            s.common.timezone,
+            lambda: runs.scheduled(db, s.common, s.schedule, job),
+            "sweep",
+        )
         if scheduler.missed(s.schedule, s.common.timezone, runs.last_started(db)):
             # A fresh volume, or a restart that cost the last scheduled sweep: run it now, not
             # at the next scheduled time, so one badly timed deploy does not lose a day.
