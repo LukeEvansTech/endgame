@@ -250,9 +250,16 @@ def read_buys(
         if hide:
             try:
                 groupbuys.rate(db, r["id"], "bad", seen=r["vote_rev"])
+                continue
             except verdict.Stale:
-                pass  # Someone rated the buy after the sweep read it.
-            continue
+                # Rank a new Good normally. If the rating was cleared, leave the
+                # Never check for next time without mailing or marking the buy.
+                current = db.one("SELECT vote FROM buys WHERE id = ?", r["id"])
+                if not current or not current["vote"]:
+                    fresh.discard((r["source"], r["key"]))
+                    continue
+                if current["vote"] == "bad":
+                    continue
         # Every open buy is owed a photo, whether or not the model has spoken; a failed
         # download is tried again by the next sweep.
         photo = r["photo"]

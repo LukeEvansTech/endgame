@@ -137,10 +137,14 @@ def test_failed_sources_leave_the_monday_mail_for_a_readable_sweep(env, monkeypa
     assert sent == [1] and db.get(sweep.HEARTBEAT, "") == "2026-2"
 
 
-def test_a_never_word_cannot_replace_a_newer_manual_rating(env, monkeypatch):
+@pytest.mark.parametrize("clear", [False, True])
+def test_a_never_word_cannot_replace_a_newer_manual_rating(env, monkeypatch, clear):
     s, db, state = env
     db.put(sweep.LIKES, {"never": ["novelties"]})
-    state["buys"] = [buy("a", "Novelties A", 3), buy("b", "Novelties B", 4)]
+    state["buys"] = [buy("old", "Previous", 30)]
+    sweep.run(db, s)
+    state["buys"] += [buy("a", "Novelties A", 3), buy("b", "Novelties B", 4)]
+    state["like"] = {"Novelties A": (3, "wanted")}
     client = TestClient(create_app(s, db), base_url=BASE)
     unwanted = sweep.unwanted
     recorded = []
@@ -150,12 +154,16 @@ def test_a_never_word_cannot_replace_a_newer_manual_rating(env, monkeypatch):
             row = db.one("SELECT id, vote_rev FROM buys WHERE key = 'a'")
             path = f"/buy/{row['id']}/want"
             client.post(path, data={"rating": "good", "version": row["vote_rev"]})
+            if clear:
+                client.post(path, data={"rating": "clear", "version": row["vote_rev"] + 1})
             recorded.append(db.one("SELECT vote_rev FROM buys WHERE key = 'a'")["vote_rev"])
         return unwanted(name, tags, never)
 
     monkeypatch.setattr(sweep, "unwanted", rate_during_check)
     sweep.run(db, s)
-    assert tuple(db.one("SELECT vote, vote_rev FROM buys WHERE key = 'a'")) == ("good", recorded[0])
+    a = db.one("SELECT vote, vote_rev, judged, announced FROM buys WHERE key = 'a'")
+    assert (a["vote"], a["vote_rev"]) == (None if clear else "good", recorded[0])
+    assert bool(a["judged"]) == bool(a["announced"]) == bool(state["sent"]) == (not clear)
     assert db.one("SELECT vote FROM buys WHERE key = 'b'")["vote"] == "bad"
 
 
@@ -181,10 +189,17 @@ def test_an_unannounced_favourite_gets_one_card_and_leaves_room_for_another_buy(
     announced, called = db.one("SELECT announced, called FROM buys WHERE key = 'a'")
     assert announced and called == "soon"
 
-    state["buys"][1] = buy("a", "Closing set", 1)
+    class TwoDaysLater(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return super().now(tz) + dt.timedelta(days=2)
+
+    monkeypatch.setattr(sweep.dt, "datetime", TwoDaysLater)
+    sweep.run(db, s)
     sweep.run(db, s)
     assert subject(state)[1:] == ["Endgame: 1 closing soon"]
-    assert db.one("SELECT announced FROM buys WHERE key = 'a'")["announced"] == announced
+    row = db.one("SELECT announced, called FROM buys WHERE key = 'a'")
+    assert tuple(row) == (announced, "last")
 
 
 def test_a_failed_mail_leaves_a_deadline_reminder_owed(env):
