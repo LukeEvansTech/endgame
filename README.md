@@ -50,8 +50,8 @@ keyboard topics. A forum sale needs a dated window in its title. A listing
 outside these pages or without recognizable dates can be missed.
 
 KBDfans' feed is read to its end, the other shops' back to the last 100 days. A read stops after
-10 pages of 250 products or two minutes. The Runs page then shows it as partial, and no board is
-taken off the list for being absent from it.
+10 pages of 250 products or two minutes, or when products withdrawn between two pages leave a gap.
+The Runs page then shows it as partial, and no board is taken off the list for being absent from it.
 
 A shared shop link or matching board name joins reports. Prefer ProtoTypist's UK dates
 and closed status, then direct vendor dates, then trackers. An undated alexotos buy

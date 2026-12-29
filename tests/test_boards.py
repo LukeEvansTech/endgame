@@ -1,7 +1,9 @@
 """Keyboard calendars use synthetic projects and dates."""
 
+import datetime as dt
 import json
 import sqlite3
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from endgame import boards, config, groupbuys, sweep, web
@@ -34,6 +36,7 @@ def test_shop_windows_do_not_treat_a_delivery_estimate_as_a_launch(monkeypatch):
     assert boards.window("Dec 15th, 2026 – Jan 15th, 2027") == ("2026-12-15", "2027-01-15")
     assert boards.window("Expected delivery Q2 2027") == ("", "")
     product = {
+        "id": 1,
         "title": "Example Keyboard Kit (Group Buy)",
         "handle": "example",
         "product_type": "Keyboard Kit",
@@ -43,7 +46,7 @@ def test_shop_windows_do_not_treat_a_delivery_estimate_as_a_launch(monkeypatch):
     catalogs = {
         boards.SHOPS[boards.PT][0]: [
             product,
-            product | {"title": "Example Keyboard Kit Addons (Group Buy)"},
+            product | {"id": 2, "title": "Example Keyboard Kit Addons (Group Buy)"},
         ]
     }
     page = b"Group Buy start date:&nbsp;<time>Dec 24, 2026</time> Group Buy end date: Jan 4, 2027"
@@ -171,34 +174,35 @@ def test_filters_and_rating_follow_a_board_from_interest_to_sale(calendar):
     assert not groupbuys.find(db, TODAY, s.regions, "mine")
 
 
-def shop_page(count, name="", tags=("Live", "Group Buy")):
-    """One page of a shop's feed: switches, and last a board when it is given a name."""
-    rows = [
-        {
-            "title": f"Switch {n}",
-            "handle": f"switch-{n}",
-            "product_type": "Switches",
-            "tags": [],
-            "published_at": day(0),
-        }
-        for n in range(count - bool(name))
-    ]
-    if name:
-        kit = {"title": name, "handle": "last", "product_type": "Keyboard", "tags": list(tags)}
-        rows.append(kit | {"published_at": day(-300), "body_html": "Dec 23, 2026 - Jan 23, 2027"})
-    return rows
+def listing(name, age=0, **more):
+    """A product in a shop's feed, published ``age`` days ago."""
+    base = {"id": name, "title": name, "handle": boards.identity(name), "product_type": "Switches"}
+    return base | {"tags": [], "published_at": day(-age)} | more
 
 
-def serve(monkeypatch, pages):
-    """The feed's pages by number; a page that is an error is raised. Returns the numbers asked."""
+def switches(count):
+    return [listing(f"Switch {n}") for n in range(count)]
+
+
+def kit(name, age=300):
+    """A board on sale at KBDfans from a week ago to a month from now."""
+    start, end = (f"{TODAY + dt.timedelta(days=n):%b %d, %Y}" for n in (-7, 30))
+    more = {"tags": ["Live", "Group Buy"], "body_html": f"{start} - {end}"}
+    return listing(name, age, product_type="Keyboard", **more)
+
+
+def serve(monkeypatch, feed, broken=0):
+    """A shop's feed, cut into pages as Shopify does. Page ``broken`` is refused. Returns the
+    numbers of the pages asked for."""
     asked = []
 
     def fetch(url, _label=""):
-        number = int(url.partition("&page=")[2] or 1)
+        query = dict(parse_qsl(urlsplit(url).query))
+        size, number = int(query["limit"]), int(query.get("page", 1))
         asked.append(number)
-        if isinstance(pages[number], Exception):
-            raise pages[number]
-        return json.dumps({"products": pages[number]}).encode()
+        if number == broken:
+            raise collect.CollectError("HTTP 429")
+        return json.dumps({"products": feed[size * (number - 1) : size * number]}).encode()
 
     monkeypatch.setattr(boards.sources, "fetch", fetch)
     return asked
@@ -208,12 +212,13 @@ def gone(db):
     return {r["name"]: r["gone"] for r in db.all("SELECT name, gone FROM buys")}
 
 
-def sweep_kb(db, monkeypatch, pages):
-    """One sweep's read of KBDfans, whose first page the shop's own read hands over."""
+def sweep_kb(db, monkeypatch, feed, broken=0, first=None):
+    """One sweep's read of KBDfans. The shop's own read hands over the first page, which is
+    ``first`` when the feed has changed since."""
     if not db.get("keyboard_feeds", {}):  # as after a tracker's first read
         db.put("keyboard_feeds", {groupbuys.KEYBOARDS: []})
-    asked = serve(monkeypatch, pages)
-    catalogs = {boards.SHOPS[boards.KB][0]: pages[1]}
+    asked = serve(monkeypatch, feed, broken)
+    catalogs = {boards.SHOPS[boards.KB][0]: (first or feed)[: boards.PAGE]}
     monkeypatch.setattr(
         groupbuys, "trackers", lambda _: {boards.KB: boards.readers(catalogs)[boards.KB]}
     )
@@ -224,40 +229,58 @@ def sweep_kb(db, monkeypatch, pages):
     return asked, tuple(row)
 
 
-def test_a_board_past_the_first_250_products_is_read_and_not_retired(calendar, monkeypatch):
+@pytest.mark.parametrize("before, pages", [(249, [2]), (250, [2]), (600, [2, 3])])
+def test_a_board_past_the_first_250_products_is_read_and_not_retired(
+    calendar, monkeypatch, before, pages
+):
     _, db = calendar
-    sweep_kb(db, monkeypatch, {1: shop_page(1, "Example 65")})
+    sweep_kb(db, monkeypatch, [kit("Example 65")])
     assert gone(db) == {"Example 65": 0}
-    asked, row = sweep_kb(db, monkeypatch, {1: shop_page(250), 2: shop_page(1, "Example 65")})
-    assert asked == [2] and row == (1, None, 0)
+    asked, row = sweep_kb(db, monkeypatch, switches(before) + [kit("Example 65")])
+    assert asked == pages
+    assert row == (1, None, 0)
     assert gone(db) == {"Example 65": 0}
-    sweep_kb(db, monkeypatch, {1: shop_page(250), 2: []})  # the whole feed, without it
+    sweep_kb(db, monkeypatch, switches(before + 1))  # the whole feed, without it
     assert gone(db) == {"Example 65": 1}
+
+
+def test_a_product_withdrawn_between_two_pages_cannot_hide_a_board(calendar, monkeypatch):
+    _, db = calendar
+    before = switches(250) + [kit("Example 65"), listing("Last")]
+    sweep_kb(db, monkeypatch, before)
+    # With two gone the board is the 249th, on neither page.
+    assert sweep_kb(db, monkeypatch, before[2:], first=before) == ([2], (0, None, 1))
+    assert gone(db) == {"Example 65": 0}
+    # One published in between moves the rest down: read twice, counted once.
+    before = switches(249) + [kit("Example 65"), listing("Last")]
+    after = [listing("Newest"), *before]
+    assert sweep_kb(db, monkeypatch, after, first=before) == ([2], (1, None, 0))
 
 
 def test_a_failed_later_page_is_a_failed_read_and_retires_nothing(calendar, monkeypatch):
     _, db = calendar
-    sweep_kb(db, monkeypatch, {1: shop_page(1, "Example 65")})
-    broken = {1: shop_page(250), 2: collect.CollectError("HTTP 429")}
-    assert sweep_kb(db, monkeypatch, broken)[1] == (None, "CollectError", 0)
+    sweep_kb(db, monkeypatch, [kit("Example 65")])
+    feed = switches(250) + [kit("Example 65")]
+    assert sweep_kb(db, monkeypatch, feed, broken=2)[1] == (None, "CollectError", 0)
     assert gone(db) == {"Example 65": 0}
 
 
-@pytest.mark.parametrize("limit, asked", [("PAGES", [2]), ("SECONDS", [])])
-def test_a_read_a_limit_cut_is_partial_and_retires_nothing(calendar, monkeypatch, limit, asked):
+@pytest.mark.parametrize("limit, value, asked", [("PAGES", 2, [2]), ("SECONDS", -1, [])])
+def test_a_read_a_limit_cut_is_partial_and_retires_nothing(
+    calendar, monkeypatch, limit, value, asked
+):
     _, db = calendar
-    sweep_kb(db, monkeypatch, {1: shop_page(2, "Example 65")})
-    monkeypatch.setattr(boards, limit, 2 if limit == "PAGES" else -1)
-    long = {1: shop_page(250, "New 75"), 2: shop_page(250), 3: shop_page(1, "Example 65")}
-    long[1][-1]["handle"] = "new"
+    sweep_kb(db, monkeypatch, [kit("Example 65")])
+    monkeypatch.setattr(boards, limit, value)
+    feed = [kit("New 75"), *switches(600), kit("Example 65")]
     for _ in range(2):  # a second cut read keeps it too
-        assert sweep_kb(db, monkeypatch, long) == (asked, (1, None, 1))
+        assert sweep_kb(db, monkeypatch, feed) == (asked, (1, None, 1))
         assert gone(db) == {"Example 65": 0, "New 75": 0}
 
 
 def test_a_shop_read_by_age_stops_at_the_page_that_passes_it(monkeypatch):
-    old = shop_page(250, "Old 60")  # its last product is past the 100 days
-    asked = serve(monkeypatch, {1: shop_page(250), 2: old})
+    feed = switches(300) + [listing(f"Old {n}", age=101) for n in range(500)]
+    asked = serve(monkeypatch, feed)
     assert boards.vendor(boards.UNI, day(0), {}) == []
     assert asked == [1, 2]
 

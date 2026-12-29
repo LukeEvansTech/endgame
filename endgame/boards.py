@@ -36,7 +36,7 @@ PAGES, SECONDS = 10, 120  # the most one shop's read may take; KBDfans fills two
 
 
 class Cut(list):
-    """The rows of a read a limit stopped. What it lacks may still be listed: it retires nothing."""
+    """The rows of a read that is not whole. What it lacks may still be listed: it retires nothing."""
 
 
 def plain(page: str) -> str:
@@ -132,19 +132,25 @@ def product_dates(shop: str, product: dict, url: str) -> tuple[str, str]:
 
 def catalog(base: str, first: list[dict] | None, since: str) -> tuple[list[dict], bool]:
     """A shop's products, newest first as its feed gives them, up to the page that goes past the
-    day ``since``, and whether a limit stopped the read before that. A page that fails raises."""
+    day ``since``, and whether the read may lack some of them. A page that fails raises. Each page
+    is asked for one product shorter than the last, so it starts inside the one before: when it
+    does not, products were withdrawn in between and others moved up past the read."""
     late = time.monotonic() + SECONDS
     products: list[dict] = []
     for number in range(1, PAGES + 1):
+        size = PAGE + 1 - number
         if number > 1 and time.monotonic() > late:
             return products, True
         if number == 1 and first is not None:  # the shop's own read has it already
             page = first
         else:
-            url = f"{base}/products.json?limit={PAGE}" + (f"&page={number}" if number > 1 else "")
+            url = f"{base}/products.json?limit={size}" + (f"&page={number}" if number > 1 else "")
             page = json.loads(sources.fetch(url, sources.FEED))["products"]
-        products += page
-        if len(page) < PAGE or page[-1]["published_at"][:10] < since:
+        known = {p["id"] for p in products}
+        products += [p for p in page if p["id"] not in known]
+        if number > 1 and (not page or page[0]["id"] not in known):
+            return products, True
+        if len(page) < size or page[-1]["published_at"][:10] < since:
             return products, False
     return products, True
 
