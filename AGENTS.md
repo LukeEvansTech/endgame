@@ -8,7 +8,7 @@ holds what the code does not say.
   Group buys and their deadlines (one tracker's public list, read in the same sweep; the home page): `groupbuys.py`.
   The collection: `collection.py`. Sources: `sources.py`, which counts its reads by size in fieldkit's `read_sizes`. Pages: `web.py` and `templates/`. The phone's JSON (`/api/v1`, read-only but for a piece's state and photo, the likes, the verdict on a group buy and fieldkit's device registration): `phone.py`, the rate page in `web.py`;
   its fixtures in `tests/fixtures/phone` are copied into `endgame-ios`, so retake both when a shape changes. The scheduler, storage
-  helpers, collectors, mail and metrics come from `fieldkit`; change them there, not here.
+  helpers, collectors, pieces' photos (`photos`), mail and metrics come from `fieldkit`; change them there, not here.
 - Deployed on the talos-cluster (`kubernetes/apps/custom/endgame`), which alerts on
   `endgame_last_success_timestamp_seconds` from `GET /metrics`. The cluster runs the image of the
   latest `v*` tag: a merge to `main` deploys nothing until a tag is pushed and the pin is bumped.

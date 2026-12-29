@@ -16,7 +16,7 @@ import pytest
 from endgame import collection, config, sweep, web
 from endgame.db import open_db
 from fastapi.testclient import TestClient
-from fieldkit import images
+from fieldkit import images, photos
 from PIL import Image
 from test_app import jpeg
 
@@ -24,6 +24,7 @@ BASE = "https://endgame.example.test"
 LINK, NEWER = "https://img.example.test/a.png", "https://img.example.test/b.png"
 RECORDS = [{"id": k, "item": f"Piece {k}", "state": "received"} for k in ("K1", "K2")]
 OVER = (10_000, 5_001)  # 50.01 million pixels
+TRIES = 3  # how often fieldkit fetches one link before it is left alone
 PHONE = (8_064, 6_048)  # a 48-megapixel phone photo
 
 
@@ -121,7 +122,7 @@ def test_an_ordinary_picture_is_stored_without_a_warning(tmp_path):
 def test_an_upload_over_the_limit_is_refused_and_the_piece_keeps_its_photo(app, size):
     _, db = app
     client = start(app)
-    collection.set_photo(db, "K1", "mine.jpg")
+    photos.give(db, "K1", "mine.jpg")
     raw = png(*size, rows=size[1])  # a whole picture: only its size is against it
     page = client.post("/item/K1/photo", files={"file": ("a.png", raw)})
     help_text = (
@@ -139,9 +140,9 @@ def test_an_upload_over_the_limit_is_refused_and_the_piece_keeps_its_photo(app, 
 def test_a_link_to_a_picture_over_the_limit_leaves_the_piece_without_a_photo(app, monkeypatch):
     s, db = app
     monkeypatch.setattr(images, "fetch", lambda _url, _referer="": png(*OVER))
-    collection.photo_links(db, {"K1": LINK})
+    photos.links(db, {"K1": LINK})
     start(app)
-    assert stored(db) == ("", web.photo_try(1, LINK))
+    assert stored(db) == ("", f"try 1: {LINK}")
     assert not list(s.img_dir.iterdir())
 
 
@@ -154,31 +155,31 @@ def test_a_try_is_recorded_before_the_download_so_one_that_never_ends_counts(app
         raise SystemExit
 
     monkeypatch.setattr(web.images, "download", ends)
-    collection.photo_links(db, {"K1": LINK})
-    for _ in range(web.PHOTO_TRIES):
+    photos.links(db, {"K1": LINK})
+    for _ in range(TRIES):
         with pytest.raises(SystemExit):
             start(app)
-    assert seen == [(LINK, web.photo_try(n, LINK)) for n in (1, 2, 3)]
+    assert seen == [(LINK, f"try {n}: {LINK}") for n in (1, 2, 3)]
     asked = downloads(monkeypatch, "b.jpg")
-    collection.photo_links(db, {"K2": NEWER})
+    photos.links(db, {"K2": NEWER})
     start(app)  # the link is left alone, and the others are fetched
     assert asked == [NEWER] and stored(db, "K2") == ("b.jpg", NEWER)
 
 
 def test_photo_links_count_only_changes_in_one_transaction(app):
     _, db = app
-    collection.photo_links(db, {"same": LINK, "replace": LINK})
+    photos.links(db, {"same": LINK, "replace": LINK})
     db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url")
-    collection.set_photo(db, "manual", "mine.jpg")
+    photos.give(db, "manual", "mine.jpg")
     new = {f"P{i}": f"https://img.example.test/{i}.png" for i in range(100)}
     links = new | {"same": LINK, "replace": NEWER, "manual": NEWER}
     with patch.object(db, "tx", wraps=db.tx) as transactions:
-        assert collection.photo_links(db, links) == 101
+        assert photos.links(db, links) == 101
         transactions.assert_called_once_with()
     assert dict(db.all("SELECT id, url FROM piece_photos")) == links | {"manual": ""}
     assert stored(db, "replace") == ("shop.jpg", LINK)
     assert stored(db, "manual") == ("mine.jpg", "")
-    assert collection.photo_links(db, links) == 0
+    assert photos.links(db, links) == 0
 
 
 def test_import_runs_off_the_event_loop_and_commits_before_fetching(app, monkeypatch):
@@ -186,7 +187,7 @@ def test_import_runs_off_the_event_loop_and_commits_before_fetching(app, monkeyp
     client = start(app)
     links = {"K1": LINK, "K2": NEWER}
     asked = []
-    save = collection.photo_links
+    save = photos.links
 
     def save_off_loop(db, data):
         with pytest.raises(RuntimeError, match="no running event loop"):
@@ -200,7 +201,7 @@ def test_import_runs_off_the_event_loop_and_commits_before_fetching(app, monkeyp
         asked.append(url)
         return ""
 
-    monkeypatch.setattr(collection, "photo_links", save_off_loop)
+    monkeypatch.setattr(photos, "links", save_off_loop)
     monkeypatch.setattr(web.images, "download", download)
     files = {"file": ("photos.json", json.dumps(links))}
     loaded = client.post("/import", data={"kind": "photos"}, files=files, follow_redirects=False)
@@ -211,7 +212,7 @@ def test_a_failed_photo_import_rolls_back_and_fetches_nothing(app, monkeypatch):
     _, db = app
     client = start(app)
     asked = downloads(monkeypatch)
-    collection.photo_links(db, {"K1": LINK})  # still owed even if the import rolls back
+    photos.links(db, {"K1": LINK})  # still owed even if the import rolls back
     db.run(
         "CREATE TRIGGER refuse_link BEFORE INSERT ON piece_photos "
         "WHEN NEW.id = 'K3' BEGIN SELECT RAISE(ABORT, 'bad link'); END"
@@ -228,18 +229,18 @@ def test_a_failed_link_is_tried_at_the_next_start_or_load_and_three_times_at_mos
     app, monkeypatch, caplog
 ):
     _, db = app
-    collection.photo_links(db, {"K1": LINK})
+    photos.links(db, {"K1": LINK})
     asked = downloads(monkeypatch)
     client = start(app)
     links = {"file": ("photos.json", json.dumps({"K1": LINK}))}
     loaded = client.post("/import", data={"kind": "photos"}, files=links, follow_redirects=False)
     assert loaded.status_code == 303 and asked == [LINK] * 2
-    start(app)
     assert "no more tries" not in caplog.text
     start(app)
-    assert asked == [LINK] * 3 and "Photo links with no more tries: 1" in caplog.text
+    start(app)
+    assert asked == [LINK] * 3 and "have no more tries: 1" in caplog.text
     assert "No photo yet" in client.get("/collection").text
-    collection.photo_links(db, {"K1": NEWER})  # another link starts again
+    photos.links(db, {"K1": NEWER})  # another link starts again
     asked = downloads(monkeypatch, "b.jpg")
     start(app)
     start(app)
@@ -249,21 +250,21 @@ def test_a_failed_link_is_tried_at_the_next_start_or_load_and_three_times_at_mos
 def test_exhausted_links_are_counted_once_per_fetch_without_piece_names(app, monkeypatch, caplog):
     _, db = app
     key = "unused item " * 20
-    collection.photo_links(db, {"K1": LINK, key: NEWER})
+    photos.links(db, {"K1": LINK, key: NEWER})
     asked = downloads(monkeypatch)
-    for _ in range(web.PHOTO_TRIES):
+    for _ in range(TRIES):
         start(app)
     caplog.clear()
     for _ in range(2):
         start(app)
-    assert len(asked) == 2 * web.PHOTO_TRIES
-    assert caplog.messages.count("Photo links with no more tries: 2") == 2
+    assert len(asked) == 2 * TRIES
+    assert caplog.messages.count("photo links that failed and have no more tries: 2") == 2
     assert key not in caplog.text
 
 
 def test_a_link_that_failed_once_is_done_when_a_later_try_brings_the_photo(app, monkeypatch):
     _, db = app
-    collection.photo_links(db, {"K1": LINK})
+    photos.links(db, {"K1": LINK})
     downloads(monkeypatch)
     start(app)
     asked = downloads(monkeypatch, "a.jpg")
@@ -278,11 +279,11 @@ def test_a_photo_uploaded_while_the_others_are_fetched_is_left_as_it_is(app, mon
 
     def download(url, _img_dir, referer=""):
         asked.append((url, referer))
-        collection.set_photo(db, "K2", "mine.jpg")
+        photos.give(db, "K2", "mine.jpg")
         return "a.jpg"
 
     monkeypatch.setattr(web.images, "download", download)
-    collection.photo_links(db, {"K1": LINK, "K2": NEWER})
+    photos.links(db, {"K1": LINK, "K2": NEWER})
     start(app)
     assert asked == [(LINK, LINK)]
     assert stored(db) == ("a.jpg", LINK) and stored(db, "K2") == ("mine.jpg", "")

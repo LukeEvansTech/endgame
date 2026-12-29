@@ -17,7 +17,7 @@ from endgame import sweep
 from endgame.db import open_db
 from endgame.web import create_app
 from fastapi.testclient import TestClient
-from fieldkit import push, runs
+from fieldkit import photos, push, runs
 from test_app import jpeg
 
 FIXTURES = Path(__file__).parent / "fixtures" / "phone"
@@ -61,7 +61,7 @@ def phone(tmp_path, monkeypatch):
     s = config.load()
     db = open_db(s.common.db_path)
     collection.replace(db, RECORDS)
-    collection.set_photo(db, "K1", "k1.jpg")
+    photos.give(db, "K1", "k1.jpg")
     for source, key, name, url, price, liked, reason in LISTINGS:
         db.run(
             "INSERT INTO listings (source, key, name, url, price, first_seen, last_seen,"
@@ -449,14 +449,14 @@ def test_an_uploaded_photo_is_never_replaced_by_an_imported_link(phone):
     _, db = phone
     link, newer = "https://img.example.test/a.jpg", "https://img.example.test/b.jpg"
     owed = "SELECT id FROM piece_photos WHERE url != '' AND fetched != url"  # what is fetched next
-    collection.set_photo(db, "K1", "mine.jpg")  # a piece that had no link
-    collection.photo_links(db, {"K2": link})
+    photos.give(db, "K1", "mine.jpg")  # a piece that had no link
+    photos.links(db, {"K2": link})
     db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url WHERE id = 'K2'")
-    collection.set_photo(db, "K2", "mine.jpg")  # over a photo a link brought
-    assert collection.photo_links(db, {"K1": link, "K2": newer}) == 0
+    photos.give(db, "K2", "mine.jpg")  # over a photo a link brought
+    assert photos.links(db, {"K1": link, "K2": newer}) == 0
     assert db.all(owed) == []
     # a photo that came from a link still gives way to a newer link
-    collection.photo_links(db, {"K3": link})
+    photos.links(db, {"K3": link})
     db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url WHERE id = 'K3'")
-    assert collection.photo_links(db, {"K3": newer}) == 1
+    assert photos.links(db, {"K3": newer}) == 1
     assert [r["id"] for r in db.all(owed)] == ["K3"]

@@ -3,8 +3,8 @@
 import base64
 
 import pytest
-from endgame import collection, groupbuys, sweep, web
-from fieldkit import collect, images, runs
+from endgame import groupbuys, sweep
+from fieldkit import collect, images, photos, runs
 from PIL import Image
 from test_app import buy
 from test_photo_limits import LINK, NEWER, app, start, stored
@@ -35,12 +35,12 @@ def avif(monkeypatch):
 def test_link_and_uploads_skip_avif(app, avif):
     s, db = app
     raw, asked = avif
-    collection.photo_links(db, {"K1": LINK})
+    photos.links(db, {"K1": LINK})
     client = start(app)
     assert asked == [LINK]
-    assert stored(db) == ("", web.photo_try(1, LINK))
+    assert stored(db) == ("", f"try 1: {LINK}")
 
-    collection.set_photo(db, "K2", "mine.jpg")
+    photos.give(db, "K2", "mine.jpg")
     page = client.post("/item/K2/photo", files={"file": ("photo.avif", raw)})
     assert page.status_code == 400
     advice = page.json()["detail"]
