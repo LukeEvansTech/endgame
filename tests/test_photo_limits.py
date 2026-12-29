@@ -1,5 +1,6 @@
 """How large a photo may be, and how often a photo link is tried. Every record is made up."""
 
+import asyncio
 import base64
 import io
 import json
@@ -7,6 +8,7 @@ import sqlite3
 import struct
 import warnings
 import zlib
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -177,6 +179,32 @@ def test_photo_links_count_only_changes_in_one_transaction(app):
     assert stored(db, "replace") == ("shop.jpg", LINK)
     assert stored(db, "manual") == ("mine.jpg", "")
     assert collection.photo_links(db, links) == 0
+
+
+def test_import_runs_off_the_event_loop_and_commits_before_fetching(app, monkeypatch):
+    s, _ = app
+    client = start(app)
+    links = {"K1": LINK, "K2": NEWER}
+    asked = []
+    save = collection.photo_links
+
+    def save_off_loop(db, data):
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            asyncio.get_running_loop()
+        return save(db, data)
+
+    def download(url, _img_dir, referer=""):
+        assert referer == url
+        with closing(sqlite3.connect(s.common.db_path)) as other:
+            assert dict(other.execute("SELECT id, url FROM piece_photos")) == links
+        asked.append(url)
+        return ""
+
+    monkeypatch.setattr(collection, "photo_links", save_off_loop)
+    monkeypatch.setattr(web.images, "download", download)
+    files = {"file": ("photos.json", json.dumps(links))}
+    loaded = client.post("/import", data={"kind": "photos"}, files=files, follow_redirects=False)
+    assert loaded.status_code == 303 and sorted(asked) == sorted(links.values())
 
 
 def test_a_failed_photo_import_rolls_back_and_fetches_nothing(app, monkeypatch):
