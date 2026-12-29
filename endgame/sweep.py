@@ -415,7 +415,7 @@ def nudge(db: DB, s: Settings, buys: list[dict]) -> None:
         log.info("favourite alert: %s", pushed)
         # A phone may have taken what a channel refused: it arrived, so it is not sent again.
         if getattr(pushed, "took", pushed == "sent"):
-            db.run("UPDATE buys SET nudged = ? WHERE id = ?", groupbuys.stage(b), b["id"])
+            db.run("UPDATE buys SET nudged = ? WHERE id = ?", b["reminder_stage"], b["id"])
 
 
 def heartbeat(db: DB, s: Settings) -> str:
@@ -479,7 +479,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             if notify_on:  # not behind the mail: an alert is owed whether or not one went
                 owed = groupbuys.nudges(db, today, s.regions)
                 nudge(db, s, [b for b in owed if (b["source"], b["key"]) in trackers])
-        call = bool(new_buys) or groupbuys.uncalled(closing)
+        call = bool(new_buys or closing)
         # One mail carries only so many; the others are on the New page, and are not marked
         # as mailed.
         more = len(picks[MAX_PICKS:]) + len(rest[MAX_REST:])

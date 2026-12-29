@@ -134,7 +134,7 @@ def test_a_failed_mail_leaves_a_deadline_reminder_owed(env):
     s, db, state = env
     state["buys"] = [buy("w", "GMK Wanted", 5)]
     sweep.run(db, s)
-    groupbuys.rate(db, db.one("SELECT id FROM buys")["id"], "good")
+    groupbuys.favourite(db, db.one("SELECT id FROM buys")["id"], True)
     state["mail"] = "failed: SMTPConnectError"
     sweep.run(db, s)
     assert db.one("SELECT called FROM buys")["called"] is None
@@ -244,7 +244,7 @@ def test_a_tracker_that_fails_holds_back_only_its_own_buys(env, monkeypatch):
     )
     state["buys"] = [buy("w", "GMK Wanted", 30)]
     sweep.run(db, s)
-    groupbuys.rate(db, db.one("SELECT id FROM buys WHERE key = 'w'")["id"], "good")
+    groupbuys.favourite(db, db.one("SELECT id FROM buys WHERE key = 'w'")["id"], True)
     # The keyset list is down on the day its reminder is due; the shop and the boards are not.
     db.run("UPDATE buys SET ends = ? WHERE key = 'w'", buy("w", "", 1)["ends"])
     state["buys"] = None
@@ -319,3 +319,40 @@ def test_never_words_are_kept_as_a_list_however_they_are_typed(env, never):
     _, db, _ = env
     assert sweep.save_likes(db, sweep.likes_version({}), "", never)
     assert set(sweep.likes(db)["never"]) == {"a", "b"}
+
+
+def test_closing_day_and_server_switch(env):
+    s, db, state = env
+    state["buys"] = [buy("w", "GMK Wanted", 0)]
+    sweep.run(db, s)
+    db.run("UPDATE buys SET fav=1, called='last', nudged='last'")
+    client = TestClient(create_app(s, db), base_url=BASE)
+    path = "/api/v1/reminders"
+    assert client.get(path).json()["enabled"]
+    assert client.put(path, json={"enabled": False, "seen": True}).is_success
+    assert not groupbuys.due(db, TODAY, s.regions)[1]
+    assert not groupbuys.nudges(db, TODAY, s.regions)
+    assert client.put(path, json={"enabled": True, "seen": False}).is_success
+    assert len(groupbuys.due(db, TODAY, s.regions)[1]) == 1
+    assert len(groupbuys.nudges(db, TODAY, s.regions)) == 1
+    db.run("UPDATE buys SET called='today', nudged='today'")
+    assert not groupbuys.due(db, TODAY, s.regions)[1]
+    assert not groupbuys.nudges(db, TODAY, s.regions)
+
+
+def test_selected_group_buy_times(env):
+    s, db, state = env
+    state["buys"] = [buy("w", "GMK Wanted", 3)]
+    sweep.run(db, s)
+    db.run("UPDATE buys SET fav=1")
+    client = TestClient(create_app(s, db), base_url=BASE)
+    path = "/api/v1/reminders"
+    assert client.put(path, json={"enabled": False, "seen": True, "window": "soon"}).is_success
+    assert not groupbuys.nudges(db, TODAY, s.regions)
+    assert not groupbuys.due(db, TODAY, s.regions)[1]
+    on = {"enabled": True, "seen": False, "window": "three_days"}
+    assert client.put(path, json=on).is_success
+    assert groupbuys.nudges(db, TODAY, s.regions)[0]["reminder_stage"] == "three_days"
+    sweep.run(db, s)
+    assert db.one("SELECT called FROM buys")["called"] == "three_days"
+    assert not groupbuys.due(db, TODAY, s.regions)[1]

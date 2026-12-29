@@ -160,7 +160,10 @@ def test_filters_and_rating_follow_a_board_from_interest_to_sale(calendar):
     groupbuys.sent(db, new, [])
     groupbuys.combine(db, {boards.PT: [sale | {"launch": day(0)}]}, day(0))
     new, closing = groupbuys.due(db, TODAY, s.regions)
-    assert not new and [r["id"] for r in closing] == [key]
+    assert not new and not closing  # a rating alone is not a reminder
+    groupbuys.favourite(db, key, True)
+    _, closing = groupbuys.due(db, TODAY, s.regions)
+    assert [r["id"] for r in closing] == [key]
     assert "Example TKL" in client.get("/?show=closing&kind=keyboard").text
     groupbuys.combine(db, {boards.PT: []}, day(0))
     assert "Example TKL" not in client.get(path).text

@@ -140,6 +140,15 @@ def choices(first: str, values: list[tuple[str, str]]) -> list[dict[str, str]]:
 
 
 def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
+    api.deadline_reminders(
+        app,
+        db,
+        windows=groupbuys.WINDOWS,
+        schedule=(
+            "Email and phone alerts for favourite group buys on the first successful "
+            "check at each selected time."
+        ),
+    )
     api.mount(
         app,
         name="endgame",
