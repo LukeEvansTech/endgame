@@ -12,7 +12,7 @@ import re
 from typing import Any, Callable
 from urllib.parse import quote
 
-from fieldkit import collect, runs, verdict
+from fieldkit import collect, reminders, runs, verdict
 from fieldkit.db import DB
 
 from . import boards
@@ -27,7 +27,14 @@ LIST = (
 PAGES = 8  # of 300; the undated fill three
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 SOON = 7  # days left at which a buy he would want is called out in the mail
-LAST = 1  # and again
+WINDOWS = {
+    SOON: reminders.Window("soon", "7 days before"),
+    3: reminders.Window("three_days", "3 days before", False),
+    2: reminders.Window("two_days", "2 days before", False),
+    1: reminders.Window("last", "1 day before"),
+    0: reminders.Window("today", "On the closing date"),
+}
+DAYS = {w.id: n for n, w in WINDOWS.items()}
 FRESH = 30  # days an opened buy with no end date is still shown
 # The UK shop on the tracker, as it and the shop's own feed (sources.py) name it. A buy of its with
 # no address yet opens its page of live group buys.
@@ -445,26 +452,30 @@ def nothing(show: str, kind: str) -> str:
 
 
 def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], list[dict]]:
-    """What a mail carries: (new since the last mail, his own closing within a week). The
-    second is a reason to send only when one of them has not been called out at this stage."""
+    """New since the last mail and favourites owed a reminder at the current stage."""
     everything = find(db, today, regions) + find(db, today, regions, "coming")
     new = [b for b in everything if b["announced"] is None and b["vote"] != "bad"]
-    closing = [
-        b
-        for b in find(db, today, regions)
-        if (b["mine"] or b["fav"]) and b["days"] is not None and b["days"] <= SOON
-    ]
-    return new, closing
+    return new, _reminders(db, today, regions, "called")
 
 
 def nudges(db: DB, today: dt.date, regions: tuple[str, ...]) -> list[dict]:
-    """His favourites closing within a week that are owed an alert at this stage."""
-    return [
-        b
-        for b in find(db, today, regions)
-        if b["fav"] and b["days"] is not None and b["days"] <= SOON
-        if b["nudged"] != stage(b) and b["nudged"] != "last"
-    ]
+    """Favourites still owed a phone alert at this stage."""
+    return _reminders(db, today, regions, "nudged")
+
+
+def _reminders(db: DB, today: dt.date, regions: tuple[str, ...], field: str) -> list[dict]:
+    if not reminders.enabled(db):
+        return []
+    windows = reminders.selected(db, WINDOWS)
+    due_now = []
+    for buy in find(db, today, regions):
+        if not buy["fav"] or buy["days"] is None:
+            continue
+        stage = reminders.stage(buy["days"], windows)
+        if stage and DAYS[stage] < DAYS.get(buy[field], SOON + 1):
+            # Mark exactly the stage attempted even if settings change during delivery.
+            due_now.append(buy | {"reminder_stage": stage})
+    return due_now
 
 
 def favourite(db: DB, buy_id: int, on: bool) -> bool:
@@ -474,14 +485,6 @@ def favourite(db: DB, buy_id: int, on: bool) -> bool:
         return c.execute("UPDATE buys SET fav = ? WHERE id = ?", (on, buy_id)).rowcount == 1
 
 
-def stage(buy: dict) -> str:
-    return "last" if buy["days"] <= LAST else "soon"
-
-
-def uncalled(closing: list[dict]) -> bool:
-    return any(b["called"] != stage(b) and b["called"] != "last" for b in closing)
-
-
 def sent(db: DB, new: list[dict], closing: list[dict]) -> None:
     """The mail went: what it announced and called out is marked, and only that."""
     with db.tx() as c:
@@ -489,7 +492,8 @@ def sent(db: DB, new: list[dict], closing: list[dict]) -> None:
             "UPDATE buys SET announced = ? WHERE id = ?", [(runs.now(), b["id"]) for b in new]
         )
         c.executemany(
-            "UPDATE buys SET called = ? WHERE id = ?", [(stage(b), b["id"]) for b in closing]
+            "UPDATE buys SET called = ? WHERE id = ?",
+            [(b["reminder_stage"], b["id"]) for b in closing],
         )
 
 

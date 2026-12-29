@@ -888,6 +888,7 @@ def test_a_wanted_buy_is_called_out_a_week_before_and_on_its_last_day(env):
     state["buys"] = [buy("w", "GMK Wanted", 10), buy("n", "GMK Not", 3)]
     sweep.run(db, s)
     groupbuys.rate(db, db.one("SELECT id FROM buys WHERE key = 'w'")["id"], "good")
+    groupbuys.favourite(db, db.one("SELECT id FROM buys WHERE key = 'w'")["id"], True)
     sweep.run(db, s)
     assert state["sent"] == []  # ten days left: not yet
     state["buys"] = [buy("w", "GMK Wanted", 6), buy("n", "GMK Not", 3)]
@@ -922,6 +923,7 @@ def test_a_closed_or_removed_buy_leaves_and_a_failed_read_mails_nothing(env):
     sweep.run(db, s)
     for r in db.all("SELECT id FROM buys"):
         groupbuys.rate(db, r["id"], "good")
+        groupbuys.favourite(db, r["id"], True)
     # The list now shows one closed early and no longer has another.
     state["buys"] = [buy("a", "GMK Closes", -1, live=False), buy("c", "GMK Stays", 5)]
     sweep.run(db, s)
@@ -942,6 +944,7 @@ def test_a_moved_deadline_is_reminded_again(env):
     state["buys"] = [buy("w", "GMK Wanted", 1)]
     sweep.run(db, s)
     groupbuys.rate(db, db.one("SELECT id FROM buys")["id"], "good")
+    groupbuys.favourite(db, db.one("SELECT id FROM buys")["id"], True)
     sweep.run(db, s)
     state["buys"] = [buy("w", "GMK Wanted", 30)]
     sweep.run(db, s)
@@ -984,7 +987,7 @@ def test_keyboard_baseline_and_reminders_are_independent_of_keysets(env, monkeyp
     found = groupbuys.find(db, TODAY, s.regions)
     assert [b["name"] for b in found] == ["Example Board", "Example Caps", "No dates"]
     assert found[-1]["when"] == "Open, no end date yet"
-    groupbuys.rate(db, found[0]["id"], "good")
+    groupbuys.favourite(db, found[0]["id"], True)
     boards.clear()
     state["buys"].append(buy("new", "Fresh Caps", 12))
     sweep.run(db, s)

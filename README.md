@@ -5,9 +5,12 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
 - **Group buys**, the home page, shows open buys by deadline. Filter by keyboard or keycap,
   see launches in Coming up, and see everything due in the next seven days in Closing soon.
   Interest checks have their own list. Rate a board there and the rating follows it into
-  the sale. Mail announces new buys and reminds me a week and a day before my picks close.
+  the sale. Mail announces new buys.
   Its button opens the same buys in the phone app or browser to rate.
-  A buy marked Favourite also sends an alert to the phone a week and a day before it closes.
+  Only favourites get deadline reminders by mail and phone. They start on for seven days
+  before, one day before and the closing date. Choose times in **More → Settings →
+  Deadline reminders** on iPhone, including two and three days before. Each reminder
+  waits for a successful tracker read. Turning reminders off keeps your selected times.
 - **Collection** and **On order**: what I own, what I paid, who from, and the orders and group
   buys still to arrive. The records are built outside the app and loaded as one file; they live
   in the app's database, never in this repository. A piece's state (received, lost and so on) is
