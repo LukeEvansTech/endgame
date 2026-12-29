@@ -12,7 +12,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import Body, FastAPI, Path, Request
-from fieldkit import api, images, scheduler, verdict
+from fieldkit import api, images, photos, scheduler, verdict
 from fieldkit.db import DB
 
 from . import collection, groupbuys, sweep
@@ -309,7 +309,7 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
             name = images.store(base64.b64decode(image, validate=True), s.img_dir, 1600)
         except (binascii.Error, ValueError) as e:
             raise api.Problem(400, PHOTO_HELP) from e
-        collection.set_photo(db, piece_id, name)
+        photos.give(db, piece_id, name)
         return one_piece(piece_id)
 
     @app.get("/api/v1/likes")

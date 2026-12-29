@@ -1,17 +1,17 @@
-"""The app's schema. The run ledger, the seen-before store and the model answer cache come
-from fieldkit."""
+"""The app's schema. The run ledger, the seen-before store, the model answer cache and the
+pieces' photos come from fieldkit."""
 
 from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
 
-from fieldkit import llm_cache, runs, seen
+from fieldkit import llm_cache, photos, runs, seen
 from fieldkit.db import DB, add_column
 
 from .judge import to_you
 
-SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + """
+SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + photos.SCHEMA + """
 CREATE TABLE IF NOT EXISTS listings (
     id INTEGER PRIMARY KEY,
     source TEXT NOT NULL,
@@ -63,7 +63,6 @@ CREATE TABLE IF NOT EXISTS buys (
     gone INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source, key)
 );
--- A piece's photo, kept apart from the collection so reloading the records keeps it.
 -- A state given to a piece on the phone. Kept apart from the loaded rows, as photos are, so a
 -- load of the dataset never undoes it; version counts the changes, for a stale screen's 409.
 CREATE TABLE IF NOT EXISTS piece_states (
@@ -71,13 +70,6 @@ CREATE TABLE IF NOT EXISTS piece_states (
     state TEXT NOT NULL,
     version INTEGER NOT NULL,
     set_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS piece_photos (
-    id TEXT PRIMARY KEY,
-    url TEXT NOT NULL DEFAULT '',
-    photo TEXT NOT NULL DEFAULT '',
-    -- The link the photo was fetched from; a link that differs is still owed a fetch.
-    fetched TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS collection (
     id TEXT PRIMARY KEY,
