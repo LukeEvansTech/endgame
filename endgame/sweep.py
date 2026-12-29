@@ -248,7 +248,10 @@ def read_buys(
                 held.add((r["source"], r["key"]))
             continue
         if hide:
-            groupbuys.rate(db, r["id"], "bad")
+            try:
+                groupbuys.rate(db, r["id"], "bad", seen=r["vote_rev"])
+            except verdict.Stale:
+                pass  # Someone rated the buy after the sweep read it.
             continue
         # Every open buy is owed a photo, whether or not the model has spoken; a failed
         # download is tried again by the next sweep.

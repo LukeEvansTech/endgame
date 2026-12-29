@@ -103,7 +103,8 @@ def test_the_quiet_week_mail_goes_on_a_monday_once_and_again_after_a_failure(env
     assert on("2026-01-12T07:00") == "nothing new" and len(sent) == 3
 
 
-def test_failed_stores_leave_the_monday_mail_for_a_readable_sweep(env, monkeypatch):
+@pytest.mark.parametrize("failed_read", [True, False])
+def test_failed_sources_leave_the_monday_mail_for_a_readable_sweep(env, monkeypatch, failed_read):
     s, db, state = env
     state["buys"] = [buy("old", "GMK Old", 30)]
     sent = []
@@ -120,14 +121,70 @@ def test_failed_stores_leave_the_monday_mail_for_a_readable_sweep(env, monkeypat
     monkeypatch.setattr(sweep, "heartbeat", WEEKLY)
     monkeypatch.setattr(sweep, "send", lambda *_: sent.append(1) or "sent")
     with monkeypatch.context() as failed:
-        failed.setattr(sweep, "store", refuse)
-        failed.setattr(groupbuys, "store", refuse)
+        if failed_read:
+            state["shop"] = state["buys"] = None
+        else:
+            failed.setattr(sweep, "store", refuse)
+            failed.setattr(groupbuys, "store", refuse)
         run_id = sweep.run(db, s)
     assert db.one("SELECT status FROM runs WHERE id = ?", run_id)["status"] == "failed"
     assert not sent and not db.get(sweep.HEARTBEAT, "")
     state["shop"] = None  # the tracker alone can confirm a quiet week
+    if failed_read:
+        state["buys"] = []  # a successful read with no open buys
+    sweep.run(db, s)
     sweep.run(db, s)
     assert sent == [1] and db.get(sweep.HEARTBEAT, "") == "2026-2"
+
+
+def test_a_never_word_cannot_replace_a_newer_manual_rating(env, monkeypatch):
+    s, db, state = env
+    db.put(sweep.LIKES, {"never": ["novelties"]})
+    state["buys"] = [buy("a", "Novelties A", 3), buy("b", "Novelties B", 4)]
+    client = TestClient(create_app(s, db), base_url=BASE)
+    unwanted = sweep.unwanted
+    recorded = []
+
+    def rate_during_check(name, tags, never):
+        if name == "Novelties A":
+            row = db.one("SELECT id, vote_rev FROM buys WHERE key = 'a'")
+            path = f"/buy/{row['id']}/want"
+            client.post(path, data={"rating": "good", "version": row["vote_rev"]})
+            recorded.append(db.one("SELECT vote_rev FROM buys WHERE key = 'a'")["vote_rev"])
+        return unwanted(name, tags, never)
+
+    monkeypatch.setattr(sweep, "unwanted", rate_during_check)
+    sweep.run(db, s)
+    assert tuple(db.one("SELECT vote, vote_rev FROM buys WHERE key = 'a'")) == ("good", recorded[0])
+    assert db.one("SELECT vote FROM buys WHERE key = 'b'")["vote"] == "bad"
+
+
+def test_an_unannounced_favourite_gets_one_card_and_leaves_room_for_another_buy(env, monkeypatch):
+    s, db, state = env
+    monkeypatch.setattr(sweep, "MAX_REST", 1)
+    state["buys"] = [buy("old", "Previous", 30)]
+    sweep.run(db, s)
+    state["buys"] += [buy("a", "Closing set", 3), buy("b", "Later set", 25)]
+    state["mail"] = "failed: down"
+    sweep.run(db, s)
+    groupbuys.favourite(db, db.one("SELECT id FROM buys WHERE key = 'a'")["id"], True)
+    sweep.run(db, s)
+    assert tuple(db.one("SELECT announced, called FROM buys WHERE key = 'a'")) == (None, None)
+
+    state["mail"] = "sent"
+    sweep.run(db, s)
+    sweep.run(db, s)
+    assert subject(state) == ["Endgame: 1 closing soon, 1 new group buy"]
+    for part in ("html", "text"):
+        assert state[part].count("Closing set") == 1
+        assert "Later set" in state[part]
+    announced, called = db.one("SELECT announced, called FROM buys WHERE key = 'a'")
+    assert announced and called == "soon"
+
+    state["buys"][1] = buy("a", "Closing set", 1)
+    sweep.run(db, s)
+    assert subject(state)[1:] == ["Endgame: 1 closing soon"]
+    assert db.one("SELECT announced FROM buys WHERE key = 'a'")["announced"] == announced
 
 
 def test_a_failed_mail_leaves_a_deadline_reminder_owed(env):
