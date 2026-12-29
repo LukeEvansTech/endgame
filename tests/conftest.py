@@ -5,8 +5,7 @@ any start with the reads another test counted."""
 import os
 
 import pytest
-from endgame import read_sizes
-from fieldkit import testing
+from fieldkit import read_sizes, testing
 
 offline = pytest.fixture(autouse=True)(testing.offline)
 
