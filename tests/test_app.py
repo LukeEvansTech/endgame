@@ -15,7 +15,7 @@ from endgame import collection, config, groupbuys, judge, sweep
 from endgame.db import open_db
 from endgame.web import create_app
 from fastapi.testclient import TestClient
-from fieldkit import collect, pages, runs
+from fieldkit import collect, pages, photos, runs
 from PIL import Image
 
 RECORDS = [
@@ -293,10 +293,10 @@ def test_a_piece_has_a_page_and_a_photo_that_a_reload_keeps(env):
 def test_photo_links_must_be_https_and_a_write_from_another_site_is_refused(env):
     s, db, _ = env
     collection.replace(db, RECORDS)
-    assert collection.photo_links(db, {"K1": "https://img.example.test/a.jpg"}) == 1
-    assert collection.photo_links(db, {"K1": "https://img.example.test/a.jpg"}) == 0
+    assert photos.links(db, {"K1": "https://img.example.test/a.jpg"}) == 1
+    assert photos.links(db, {"K1": "https://img.example.test/a.jpg"}) == 0
     with pytest.raises(ValueError):
-        collection.photo_links(db, {"K1": "http://img.example.test/a.jpg"})
+        photos.links(db, {"K1": "http://img.example.test/a.jpg"})
     client = TestClient(create_app(s, db), base_url=BASE)
     data = {"notes": "x", "never": "", "was": sweep.likes_version({})}
     assert (

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import logging
 import threading
 from pathlib import Path
 from urllib.parse import quote
@@ -24,6 +23,7 @@ from fieldkit import (
     metrics,
     pages,
     people,
+    photos,
     runs,
     scheduler,
     verdict,
@@ -34,13 +34,9 @@ from . import collection, groupbuys, phone, read_sizes, sweep
 from .config import Settings
 from .db import open_db
 
-log = logging.getLogger(__name__)
 SHELF_FILTERS = ("show", "category", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
-PHOTOS = threading.Lock()
-PHOTO_TRIES = 3  # how often one photo link is fetched before it is left alone
-
 
 TABS = [
     ("buys", "Group buys", "/"),
@@ -58,19 +54,6 @@ def piece_path(request: Request) -> str:
     """An item link keeps only its list filters, never a caller-supplied destination."""
     key = quote(request.path_params["item_id"], safe="")
     return pages.href(f"/item/{key}", pages.list_filters(request, SHELF_FILTERS))
-
-
-def photo_try(number: int, url: str) -> str:
-    """What ``piece_photos.fetched`` holds from before a try until the photo is stored. It is not
-    the link itself, so the photo is still owed, and it names the link, so a new one starts at 0.
-    """
-    return f"try {number}: {url}"
-
-
-def photo_tries(fetched: str, url: str) -> int:
-    """How often ``url`` has been tried without a photo, the tries that never finished included."""
-    head, _, link = fetched.partition(": ")
-    return int(head.removeprefix("try ")) if link == url and head.startswith("try ") else 0
 
 
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
@@ -387,37 +370,6 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             photo_help=phone.PHOTO_HELP,
         )
 
-    def fetch_photos():
-        """Fetch the photos still owed, one at a time: a load of links returns at once. A link gets
-        one try at each start and each load of links, ``PHOTO_TRIES`` in all."""
-        owed = "SELECT id, url, fetched FROM piece_photos WHERE url != '' AND fetched != url"
-        with PHOTOS:
-            exhausted = 0
-            for r in db.all(owed):
-                tries = photo_tries(r["fetched"], r["url"])
-                if tries >= PHOTO_TRIES:
-                    exhausted += 1
-                    continue
-                # Recorded before the download: a try that never finishes counts like a failed one.
-                with db.tx() as c:
-                    noted = c.execute(
-                        "UPDATE piece_photos SET fetched = ? WHERE id = ? AND url = ? AND fetched = ?",
-                        (photo_try(tries + 1, r["url"]), r["id"], r["url"], r["fetched"]),
-                    ).rowcount
-                if not noted:  # an upload or a newer link came first
-                    continue
-                name = images.download(r["url"], s.img_dir, referer=r["url"])
-                if name:
-                    db.run(
-                        "UPDATE piece_photos SET photo = ?, fetched = url"
-                        " WHERE id = ? AND url = ? AND fetched != url",
-                        name,
-                        r["id"],
-                        r["url"],
-                    )
-            if exhausted:
-                log.warning("Photo links with no more tries: %d", exhausted)
-
     @app.post("/item/{item_id}/photo")
     async def item_photo(request: Request, item_id: str, file: UploadFile | None = None):
         if db.one("SELECT 1 FROM collection WHERE id = ?", item_id) is None:
@@ -433,7 +385,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         if len(raw) > phone.PHOTO_UPLOAD:
             raise HTTPException(413, "file too large")
         try:
-            collection.set_photo(db, item_id, images.store(raw, s.img_dir, 1600))
+            photos.give(db, item_id, images.store(raw, s.img_dir, 1600))
         except ValueError as e:
             raise HTTPException(400, phone.PHOTO_HELP) from e
         return RedirectResponse(piece_path(request), status_code=303)
@@ -493,8 +445,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             if kind == "collection":
                 collection.replace(db, data)
             elif kind == "photos":
-                collection.photo_links(db, data)
-                threading.Thread(target=fetch_photos, daemon=True).start()
+                photos.links(db, data)
+                threading.Thread(target=photos.fetch, args=(db, s.img_dir), daemon=True).start()
             else:
                 raise ValueError("unknown kind")
         except ValueError as e:  # JSONDecodeError is one
@@ -521,7 +473,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     if start_scheduler:
         # Photos owed from a load that a restart cut short.
-        threading.Thread(target=fetch_photos, daemon=True).start()
+        threading.Thread(target=photos.fetch, args=(db, s.img_dir), daemon=True).start()
     if start_scheduler and s.watch_on:
         scheduler.start(s.schedule, s.common.timezone, lambda: sweep.run(db, s), "sweep")
         if scheduler.missed(s.schedule, s.common.timezone, runs.last_started(db)):

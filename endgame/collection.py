@@ -140,35 +140,6 @@ def owned(db: DB) -> dict[str, list[str]]:
     return out
 
 
-def photo_links(db: DB, links: dict) -> int:
-    """Record where each piece's photo is to be fetched from; returns how many changed. A
-    piece keeps the photo it has until the new link's photo has been fetched, and an uploaded
-    photo (one with no link, see ``set_photo``) for good."""
-    if not isinstance(links, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) and v.startswith("https://")
-        for k, v in links.items()
-    ):
-        raise ValueError("expected record ids mapped to https links")
-    with db.tx() as c:
-        return c.executemany(
-            "INSERT INTO piece_photos (id, url) VALUES (?, ?)"
-            " ON CONFLICT(id) DO UPDATE SET url = excluded.url"
-            " WHERE url != excluded.url AND (url != '' OR photo = '')",
-            links.items(),
-        ).rowcount
-
-
-def set_photo(db: DB, piece: str, name: str) -> None:
-    """An uploaded photo. It drops the piece's link, which marks the photo as his own: no fetch,
-    queued or from a later import, replaces it."""
-    db.run(
-        "INSERT INTO piece_photos (id, photo) VALUES (?, ?)"
-        " ON CONFLICT(id) DO UPDATE SET photo = excluded.photo, url = '', fetched = ''",
-        piece,
-        name,
-    )
-
-
 def words(i: dict) -> str:
     """What a piece is searched by: its row but the price and date, and its order number."""
     keys = ("id", "item", "variant", "category", "maker", "vendor", "order_ref", "state")
