@@ -260,3 +260,11 @@ def test_a_shop_read_by_age_stops_at_the_page_that_passes_it(monkeypatch):
     asked = serve(monkeypatch, {1: shop_page(250), 2: old})
     assert boards.vendor(boards.UNI, day(0), {}) == []
     assert asked == [1, 2]
+
+
+def test_a_board_kept_from_an_earlier_read_is_not_counted_as_seen(calendar):
+    """So no mail and no reminder goes out for a board this sweep did not read."""
+    _, db = calendar
+    groupbuys.combine(db, {boards.KB: [board("Example 65")]}, day(0))
+    seen = groupbuys.combine(db, {boards.KB: boards.Cut([board("New 75")])}, day(0))
+    assert seen == {boards.identity("New 75")}
