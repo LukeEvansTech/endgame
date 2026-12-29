@@ -454,8 +454,14 @@ def nothing(show: str, kind: str) -> str:
 def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], list[dict]]:
     """New since the last mail and favourites owed a reminder at the current stage."""
     everything = find(db, today, regions) + find(db, today, regions, "coming")
-    new = [b for b in everything if b["announced"] is None and b["vote"] != "bad"]
-    return new, _reminders(db, today, regions, "called")
+    closing = _reminders(db, today, regions, "called")
+    closing_ids = {b["id"] for b in closing}
+    new = [
+        b
+        for b in everything
+        if b["announced"] is None and b["vote"] != "bad" and b["id"] not in closing_ids
+    ]
+    return new, closing
 
 
 def nudges(db: DB, today: dt.date, regions: tuple[str, ...]) -> list[dict]:
@@ -492,8 +498,8 @@ def sent(db: DB, new: list[dict], closing: list[dict]) -> None:
             "UPDATE buys SET announced = ? WHERE id = ?", [(runs.now(), b["id"]) for b in new]
         )
         c.executemany(
-            "UPDATE buys SET called = ? WHERE id = ?",
-            [(b["reminder_stage"], b["id"]) for b in closing],
+            "UPDATE buys SET called = ?, announced = COALESCE(announced, ?) WHERE id = ?",
+            [(b["reminder_stage"], runs.now(), b["id"]) for b in closing],
         )
 
 
