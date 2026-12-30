@@ -3,4 +3,4 @@ uvicorn
 jinja2
 python-multipart
 curl_cffi
-fieldkit[web,push] @ git+https://github.com/LukeEvansTech/fieldkit@v0.116.3
+fieldkit[web,push] @ git+https://github.com/LukeEvansTech/fieldkit@v0.117.1
