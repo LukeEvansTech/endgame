@@ -32,7 +32,7 @@ croniter==8.0.1
     # via fieldkit
 cryptography==51.0.1
     # via fieldkit
-curl-cffi==0.17.1
+curl-cffi==0.18.0
     # via -r requirements.in
 fastapi==0.170.3
     # via
