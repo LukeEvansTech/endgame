@@ -139,11 +139,11 @@ def rank(
     find = "SELECT * FROM listings WHERE source = ? AND key = ?"
     rows = [dict(db.one(find, i.source, i.key)) for i in new]
     ids = {r["id"] for r in rows}
-    # Shown unranked, since the model failed or the cap was spent: no liking and no reason. Asked
-    # about while New shows them, the longest since last asked first, so none blocks the others.
+    # Shown unranked, since the model failed or the cap was spent; a 0 without a reason is an answer.
+    # Asked about while New shows them, the longest since last asked first, so none blocks the others.
     owed = db.all(
-        "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0 AND liked = 0"
-        " AND reason = '' AND first_seen >= datetime('now', '-30 days') ORDER BY judged, id"
+        "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0 AND ranked = 0"
+        " AND first_seen >= datetime('now', '-30 days') ORDER BY judged, id"
     )
     for r in rows + [dict(r) for r in owed if r["id"] not in ids]:
         try:
@@ -173,9 +173,11 @@ def rank(
         r["liked"], r["reason"] = got or (0, "")
         db.run(
             # dropped = 0: hidden by a Never word since removed, it is shown again.
-            "UPDATE listings SET dropped = 0, liked = ?, reason = ?, photo = ?, judged = ? WHERE id = ?",
+            "UPDATE listings SET dropped = 0, liked = ?, reason = ?, ranked = ?, photo = ?, judged = ?"
+            " WHERE id = ?",
             r["liked"],
             r["reason"],
+            int(got is not None),
             r["photo"],
             runs.now(),
             r["id"],
