@@ -50,8 +50,8 @@ def test_the_lists_that_are_all_on_the_page_carry_their_words(phone):  # noqa: F
     new = client.get("/new").text
     assert 'data-find="picks rest"' in new
     assert 'data-q="GMK Invented R2 Sample Keys a GMK set"' in new
-    assert "data-find" not in client.get("/").text  # no group buys to search
+    assert "data-find" not in client.get("/buys").text  # no group buys to search
     groupbuys.store(db, [buy("a", "GMK Soon", 2)], TODAY.isoformat())
-    buys = client.get("/").text
+    buys = client.get("/buys").text
     assert 'data-find="buys"' in buys
     assert 'data-q="GMK Soon Keycaps Someone Near Shop Far Shop ' in buys

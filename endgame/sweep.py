@@ -350,7 +350,7 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
         if r["photo"]:
             photos.add(r["photo"], mail.thumb(s.img_dir / r["photo"], side))
     notes = [f"{more} more new on the New page."] if more else []
-    notes += [f"{more_buys} more new group buys on the home page."] if more_buys else []
+    notes += [f"{more_buys} more new group buys on the Group buys page."] if more_buys else []
     html = mail.render(
         ENV.get_template("mail.html"),
         count=len(picks) + len(rest) + len(new_buys) + len(closing),
@@ -395,7 +395,9 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
             *(subject, html, text, photos, "Endgame"),
         )
         # With common=, a mail that failed is one quiet alert until one has gone out.
-        notify.keep(db, subject, "", result, link=c.link("/"), common=c)
+        # The history opens the page the mail is about: its buys, or its listings on Today.
+        about = "/buys" if new_buys or closing else "/today"
+        notify.keep(db, subject, "", result, link=c.link(about), common=c)
     if result in ("sent", people.NOBODY) and picks:
         first, extra = picks[0], len(picks) - 1
         title, body, button = notify.compose(
@@ -433,7 +435,7 @@ def nudge(db: DB, s: Settings, buys: list[dict]) -> None:
             c.apprise_urls,
             title,
             body,
-            c.link(f"/?show=fav#buy-{b['id']}"),
+            c.link(f"/buys?show=fav#buy-{b['id']}"),
             button,
             db=db,
             common=c,
@@ -528,7 +530,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         else:
             result = "nothing read"
         if result in ("sent", people.NOBODY):
-            ids = [(runs.now(), r["id"]) for r in picks + rest]
+            stamp = runs.now()  # one for the whole mail: Today shows the newest stamp's listings
+            ids = [(stamp, r["id"]) for r in picks + rest]
             with db.tx() as c:
                 c.executemany("UPDATE listings SET mailed = ? WHERE id = ?", ids)
             if call:

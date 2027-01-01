@@ -2,8 +2,8 @@
 {% block title %}Group buys{% endblock %}
 {% block main %}
 {% set query = {"show": show, "kind": kind} %}
-{{ fkp.filter_links("/", query, "show", (shows.items() | list)[1:], show, blank="Open now", label="Show") }}
-{{ fkp.filter_links("/", query, "kind", (kinds.items() | list)[1:], kind, label="Type") }}
+{{ fkp.filter_links("/buys", query, "show", (shows.items() | list)[1:], show, blank="Open now", label="Show") }}
+{{ fkp.filter_links("/buys", query, "kind", (kinds.items() | list)[1:], kind, label="Type") }}
 {% if not buys %}
   <div class="panel">{{ fkp.empty("No group buys here", nothing) }}</div>
 {% else %}

@@ -170,7 +170,7 @@ def test_keycap_vendor_text_is_checked_before_replacing_the_list(env):
     run_id = sweep.run(db, s)
     assert "KeycapLendar: FAILED (UnicodeEncodeError)" in runs.coverage(db, run_id)
     assert not db.one("SELECT 1 FROM buys WHERE key = 'new'")
-    page = TestClient(create_app(s, db), base_url=BASE).get("/")
+    page = TestClient(create_app(s, db), base_url=BASE).get("/buys")
     assert page.status_code == 200 and "GMK Old" in page.text
 
 
