@@ -1,0 +1,172 @@
+{
+  "generated": "2026-03-18T12:00:00Z",
+  "sections": [
+    {
+      "kind": "stats",
+      "title": "Money outstanding",
+      "note": "The price paid for each piece, as recorded. No refund amount is stored: a cancelled or refunded figure is what those orders cost, not what came back, and a lost order's is money at risk.",
+      "empty": "No order is open, cancelled, refunded or lost.",
+      "items": [
+        {
+          "label": "On order",
+          "value": "£765",
+          "note": "4 pieces, 1 with no price, 2 estimated"
+        },
+        {
+          "label": "Waiting a year or more",
+          "value": "£600",
+          "note": "1 piece, 1 estimated, 1 more undated",
+          "tone": "warn"
+        },
+        {
+          "label": "In cancelled orders",
+          "value": "£300",
+          "note": "2 pieces, 1 with no price"
+        },
+        {
+          "label": "In refunded orders",
+          "value": "£50",
+          "note": "1 piece, 1 estimated"
+        },
+        {
+          "label": "At risk in lost orders",
+          "value": "£120",
+          "note": "1 piece",
+          "tone": "bad"
+        }
+      ]
+    },
+    {
+      "kind": "bars",
+      "title": "Spend by kind",
+      "note": "Covers 6 of 7 pieces: the ones with a price paid. 2 of those prices are estimates. Cancelled and refunded orders are left out.",
+      "empty": "No piece has a price paid yet, cancelled and refunded orders aside.",
+      "rows": [
+        {
+          "label": "keyboard",
+          "value": 1000.0,
+          "text": "£1,000 · 2 pieces",
+          "share": 1.0
+        },
+        {
+          "label": "keycaps",
+          "value": 265.0,
+          "text": "£265 · 2 pieces",
+          "share": 0.265
+        },
+        {
+          "label": "plate",
+          "value": 40.0,
+          "text": "£40 · 1 piece",
+          "share": 0.04
+        },
+        {
+          "label": "no kind set",
+          "value": 20.0,
+          "text": "£20 · 1 piece",
+          "share": 0.02
+        }
+      ]
+    },
+    {
+      "kind": "bars",
+      "title": "Spend by year",
+      "note": "Covers 6 of 7 pieces: the ones with a price paid and a date bought. 2 of those prices are estimates. Cancelled and refunded orders are left out.",
+      "empty": "No piece has a price paid and a date bought yet, cancelled and refunded orders aside.",
+      "rows": [
+        {
+          "label": "2022",
+          "value": 40.0,
+          "text": "£40 · 1 piece",
+          "share": 0.0537
+        },
+        {
+          "label": "2023",
+          "value": 0.0,
+          "text": "£0 · 0 pieces",
+          "share": 0.0
+        },
+        {
+          "label": "2024",
+          "value": 520.0,
+          "text": "£520 · 2 pieces",
+          "share": 0.698
+        },
+        {
+          "label": "2025",
+          "value": 745.0,
+          "text": "£745 · 2 pieces",
+          "share": 1.0
+        },
+        {
+          "label": "2026",
+          "value": 20.0,
+          "text": "£20 · 1 piece so far",
+          "share": 0.0268
+        }
+      ]
+    },
+    {
+      "kind": "table",
+      "title": "Oldest orders",
+      "note": "The 3 bought longest ago of 4 pieces on order. It says how long ago each was bought, not how long a delivery takes: no arrival date is recorded. 1 more has no date bought.",
+      "empty": "Nothing on order has a date bought.",
+      "head": ["Piece", "Bought", "Seller", "Status"],
+      "rows": [
+        ["Board Two", "10 Jan 2025, 1 year ago", "Example Works", "ordered"],
+        ["GMK Made Up", "20 Dec 2025, 2 months ago", "Example Caps", "paid"],
+        ["Desk mat", "10 Mar 2026, 8 days ago", "Sample Keys", "shipped"]
+      ]
+    },
+    {
+      "kind": "trend",
+      "title": "New listings each week",
+      "note": "Listings first seen in each whole week, Monday to Sunday. What a shop already had when it was first read is left out, and so are listings a Never word hides.",
+      "empty": "No whole week of watching the shops yet.",
+      "panels": [
+        {
+          "title": "",
+          "sentence": "1 listing in the last whole week, against 2 in the week before.",
+          "tone": "plain",
+          "emptyText": "No whole week of watching the shops yet.",
+          "points": [
+            {
+              "at": "2026-03-02",
+              "value": 2.0,
+              "label": "Week of 2 Mar 2026 · 2 listings"
+            },
+            {
+              "at": "2026-03-09",
+              "value": 1.0,
+              "label": "Week of 9 Mar 2026 · 1 listing"
+            }
+          ],
+          "ticks": [
+            {
+              "value": 1.0,
+              "label": "1"
+            },
+            {
+              "value": 2.0,
+              "label": "2"
+            }
+          ],
+          "refs": [],
+          "line": {
+            "points": [
+              {
+                "at": "2026-03-02",
+                "value": 2.0
+              },
+              {
+                "at": "2026-03-09",
+                "value": 1.0
+              }
+            ]
+          }
+        }
+      ],
+      "figuresLabel": "Show the figures"
+    }
+  ]
+}
