@@ -61,13 +61,19 @@ HOMES = [("/today", "Today"), (BUYS, "Group buys"), ("/new", "New"), ("/collecti
 SHOWN = "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0"
 
 
-def address(url: str) -> str:
+def address(url: str, other: str = "/new") -> str:
     """A listing's address as a page links it. It is the shop's own text: whitespace in it is
-    encoded, and one that is no web address opens New and never stops the page."""
+    encoded, and one that is no web address opens ``other`` and never stops the page."""
     try:
         return pages.href(quote(url, safe=":/?#[]@!$&'()*+,;=%~"))
     except ValueError:
-        return "/new"
+        return other
+
+
+def buy_link(b: dict) -> str:
+    """Where Group buys links a buy: the shop's page or its own, else its place on that page."""
+    place = pages.href(BUYS, show="" if b["open"] else "coming") + f"#buy-{b['id']}"
+    return address(b["link"], place)
 
 
 def piece_path(request: Request) -> str:
@@ -328,11 +334,10 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             total=sum(i["gbp_paid"] or 0 for i in items),
         )
 
-    def listings(request: Request, nav: str, shown: list, **ctx):
-        """New and Today: the same listings page, the picks first."""
-        picks = [r for r in shown if r["liked"] >= 2]
-        rest = [r for r in shown if r["liked"] < 2]
-        return page(request, "new.html", nav, picks=picks, rest=rest, **ctx)
+    def browse(request: Request, nav: str, *parts: tuple, **ctx):
+        """New and Today: one page of parts, each (title, rows, id, large in Cards, of group
+        buys). A part with no rows is not drawn."""
+        return page(request, "new.html", nav, parts=[p for p in parts if p[1]], **ctx)
 
     @app.get("/new", response_class=HTMLResponse)
     def new(request: Request):
@@ -341,15 +346,43 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             f"{SHOWN} AND first_seen >= datetime('now', '-30 days')"
             " ORDER BY first_seen DESC, liked DESC, name"
         )
-        return listings(request, "new", shown)
+        picks = [r for r in shown if r["liked"] >= 2]
+        rest = [r for r in shown if r["liked"] < 2]
+        return browse(
+            request,
+            "new",
+            ("For you", picks, "picks", True, False),
+            ("Other new listings", rest, "rest", False, False),
+        )
 
     @app.get("/today", response_class=HTMLResponse)
-    def last_mail(request: Request):
-        """The listings of the last mail that carried any: a sweep gives every listing of one
-        mail the same stamp. A mail of group buys alone, or the weekly one, leaves them here."""
-        stamp = db.one("SELECT MAX(mailed) at FROM listings")["at"]
-        shown = db.all(f"{SHOWN} AND mailed = ? ORDER BY liked DESC, name", stamp)
-        return listings(request, "today", shown, mailed=stamp)
+    def new_today(request: Request):
+        """What the last sweep that read anything saw for the first time: the group buys, then
+        the shops' listings. A sweep that read nothing did not look, so it empties nothing; one
+        that found nothing new leaves the page empty, with nothing older in its place."""
+        good = db.all(
+            f"SELECT id, finished FROM runs WHERE {runs.DELIVERED} ORDER BY id DESC LIMIT 2"
+        )
+        since = until = ""
+        if good:
+            # From the first run after the sweep before it: what a run stored and then crashed
+            # with is found new by the next sweep that reads.
+            after = good[1]["id"] if len(good) > 1 else 0
+            since = db.one("SELECT MIN(started) at FROM runs WHERE id > ?", after)["at"]
+            until = good[0]["finished"]
+        buys, theirs = groupbuys.new_in(db, today(), s.regions, since, until)
+        found = db.all(
+            f"{SHOWN} AND first_seen BETWEEN ? AND ? ORDER BY liked DESC, name", since, until
+        )
+        shown = [r for r in found if groupbuys.bare(r["url"]) not in theirs]
+        return browse(
+            request,
+            "today",
+            ("Group buys", [b | {"href": buy_link(b)} for b in buys], "buys", True, True),
+            # One part: a shop's tags do not say which of the two a listing is.
+            ("Pre-orders and in stock", shown, "listings", False, False),
+            swept=until,
+        )
 
     @app.get("/likes", response_class=HTMLResponse)
     def likes_page(request: Request, saved: str = ""):

@@ -419,8 +419,9 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
             *(subject, html, text, photos, "Endgame"),
         )
         # With common=, a mail that failed is one quiet alert until one has gone out.
-        # The history opens the page the mail is about: its buys, or its listings on Today.
-        about = "/buys" if new_buys or closing else "/today"
+        # The history opens the page the mail is about: its buys, or New for its listings. Not
+        # Today, which a later sweep empties.
+        about = "/buys" if new_buys or closing else "/new"
         notify.keep(db, subject, "", result, link=c.link(about), common=c)
     if result in ("sent", people.NOBODY) and picks:
         first, extra = picks[0], len(picks) - 1
@@ -554,7 +555,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         else:
             result = "nothing read"
         if result in ("sent", people.NOBODY):
-            stamp = runs.now()  # one for the whole mail: Today shows the newest stamp's listings
+            stamp = runs.now()  # one for the whole mail
             ids = [(stamp, r["id"]) for r in picks + rest]
             with db.tx() as c:
                 c.executemany("UPDATE listings SET mailed = ? WHERE id = ?", ids)

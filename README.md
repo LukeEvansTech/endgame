@@ -2,8 +2,9 @@
 
 My keyboards, keycap sets, switches and parts, and a daily watch for new releases I might like.
 
-- **Today**, the page the app opens on, shows the listings of the last email that carried any,
-  in a photo viewer. With the email off for everybody it shows what that email would have carried.
+- **Today**, the page the app opens on, shows what the last sweep found new in a photo viewer:
+  the group buys first, then the shops' new pre-orders and in-stock items. A sweep that found
+  nothing new leaves it empty, with links to Group buys and New.
   Today and New each open as Viewer, Photos, Cards or List. Settings keeps that choice and
   the page the app opens on.
 - **Group buys** shows open buys by deadline. Filter by keyboard or keycap,

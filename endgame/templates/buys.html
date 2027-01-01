@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}
+{% import "_buy.html" as buy %}
 {% block title %}Group buys{% endblock %}
 {% block main %}
 {% set query = {"show": show, "kind": kind} %}
@@ -13,19 +14,8 @@
 <p class="muted">Good helps choose recommendations. Only favourites can get deadline reminders by email and phone. Change reminders in More → Settings on iPhone.</p>
 <ul class="grid grid-big" id="buys">
   {% for b in buys %}
-  <li class="cell" id="buy-{{ b.id }}" data-q="{{ b.name }} {{ "Keyboard" if b.kind == "keyboard" else "Keycaps" }} {{ b.designer }} {{ b.vendors | map(attribute='name') | join(' ') }} {{ b.reason }}">
-    <div class="cell-body">
-      <span class="cell-head"><span>{{ b.when }}{% if b.mine %} {{ fkp.badge("For you", "ok") }}{% endif %}</span><span class="num">{{ b.ends or b.launch }}</span></span>
-      <a class="ph" href="{{ b.link or '#buy-' ~ b.id }}" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">{% if b.photo %}<img src="/img/{{ b.photo }}" alt="" loading="lazy" decoding="async">{% else %}<span class="no-ph">No photo</span>{% endif %}</a>
-      <span class="t"><a href="{{ b.link or '#buy-' ~ b.id }}" rel="noopener noreferrer">{{ b.name }}</a></span>
-      <span class="small">{{ "Keyboard" if b.kind == "keyboard" else "Keycaps" }}{% if b.designer %} · {{ b.designer }}{% endif %}</span>
-      {% if b.kind == "keyboard" and b.vendors %}
-      <span class="small">{% for v in b.vendors %}{% if v.url %}<a href="{{ v.url }}" rel="noopener noreferrer">{{ v.name }}</a>{% else %}{{ v.name }}{% endif %}{{ " · " if not loop.last }}{% endfor %}</span>
-      {% elif b.shops %}<span class="small">{{ b.shops }}</span>{% endif %}
-      {% if b.reason %}<span class="small">{{ b.reason }}</span>{% endif %}
-      {% for label, url in b.links %}<span class="small"><a href="{{ url }}" rel="noopener noreferrer">{{ label }}</a></span>
-      {% endfor %}
-    </div>
+  <li class="cell" id="buy-{{ b.id }}" data-q="{{ buy.words(b) }}">
+    {{ buy.body(b, b.link or '#buy-' ~ b.id) }}
     <form class="rating" method="post" action="/buy/{{ b.id }}/want">
       <input type="hidden" name="version" value="{{ b.vote_rev }}">
       <input type="hidden" name="kind" value="{{ kind }}">

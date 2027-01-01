@@ -1,8 +1,9 @@
 {% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}{% import "fieldkit_views.html" as opens with context %}
-{#- New, and Today: the same page over the last mail's listings. -#}
-{% set today = mailed is defined %}
-{% set key = "today" if today else "new" %}
-{% set view = opens.now(key) | trim %}
+{% import "_buy.html" as buy %}
+{#- New, and Today: the same page over what the last sweep saw for the first time, which has a
+  part of group buys too. -#}
+{% set today = nav == "today" %}
+{% set view = opens.now(nav) | trim %}
 {% block title %}{{ "Today" if today else "New" }}{% endblock %}
 {% block head %}{{ fkp.loupe_assets(version) }}{% endblock %}
 {% macro cell(r) -%}
@@ -16,16 +17,28 @@
   </a>
 </li>
 {%- endmacro %}
-{#- One of the page's two parts, drawn as the view says. Cards draws the large part large.
-  The finder hides a part with its heading when nothing in it matches. -#}
-{% macro group(title, rows, id, large) -%}
-{% if rows %}
+{#- One part of the page, drawn as the view says: listings, or group buys when buys is set. Cards
+  draws the large part large. The finder hides a part with its heading when nothing in it matches. -#}
+{% macro group(title, rows, id, large, buys) -%}
 <div class="stack" id="{{ id }}" data-find-group>
 {% if view == "list" %}
 <section class="panel">
   {{ fkp.panel_head(title, rows | length) }}
   <div class="scroll" tabindex="0" role="region" aria-label="{{ title }}">
     <table>
+      {% if buys %}
+      <thead><tr><th>Group buy</th><th>Type</th><th>Shops</th><th>When</th></tr></thead>
+      <tbody>
+        {% for b in rows %}
+        <tr data-q="{{ buy.words(b) }}">
+          <td><div class="item"><span><b><a href="{{ b.href }}" rel="noopener noreferrer">{{ b.name }}</a></b>{% if b.reason %}<small>{{ b.reason }}</small>{% endif %}</span></div></td>
+          <td data-label="Type">{{ "Keyboard" if b.kind == "keyboard" else "Keycaps" }}</td>
+          <td data-label="Shops">{{ b.shops }}</td>
+          <td data-label="When">{{ b.when }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% else %}
       <thead><tr><th>Listing</th><th>Shop</th><th>Price</th><th>First seen</th></tr></thead>
       <tbody>
         {% for r in rows %}
@@ -37,39 +50,40 @@
         </tr>
         {% endfor %}
       </tbody>
+      {% endif %}
     </table>
   </div>
 </section>
 {% else %}
 {{ fkp.page_head(title, rows | length) }}
-<ul class="grid{{ ' grid-big' if large or view == 'photos' }}">{% for r in rows %}{{ cell(r) }}{% endfor %}</ul>
+<ul class="grid{{ ' grid-big' if large or view == 'photos' }}">
+  {%- for r in rows %}{% if buys %}<li class="cell" data-q="{{ buy.words(r) }}">{{ buy.body(r, r.href) }}</li>{% else %}{{ cell(r) }}{% endif %}{% endfor -%}
+</ul>
 {% endif %}
 </div>
-{% endif %}
 {%- endmacro %}
 {% block main %}
+{% if today %}{{ fkp.page_head("Today", level=1) }}{% endif %}
+{% if not parts %}
 {% if today %}
-{% call fkp.page_head("Today", level=1) %}{% if mailed %}<span class="muted">Made {{ fkp.when(mailed, relative=true) }}</span>{% endif %}{% endcall %}
-{% endif %}
-{% if not picks and not rest %}
-{% if today %}
-<div class="panel">{{ fkp.empty("The last mail's listings are no longer shown" if mailed else "No listings mailed yet", "" if mailed else "A mail's listings show here once a sweep has found some.", "Open New", "/new") }}</div>
+<div class="panel">{% call fkp.empty("The last sweep found nothing new" if swept else "No sweep has read anything yet", "", "Open New", "/new") %}<a class="btn" href="/buys">Open Group buys</a>{% endcall %}</div>
 {% else %}
 <div class="panel">{{ fkp.empty("No new listings to show yet", "A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new.") }}</div>
 {% endif %}
 {% else %}
-{{ opens.switch("/" ~ key, key) }}
+{{ opens.switch("/" ~ nav, nav) }}
 {#- The finder filters the rows under it, not the viewer. -#}
-{% if view != "viewer" %}{{ fkp.finder("picks rest", placeholder="Name, shop or reason") }}{% endif %}
+{% if view != "viewer" %}{{ fkp.finder(parts | map(attribute=2) | join(" "), placeholder="Name, shop or reason") }}{% endif %}
 {% endif %}
 {% if view == "viewer" %}
-{#- The viewer over the cards: the photo, its name and its price. -#}
+{#- The viewer over the cards: the photo, its name and its price, or when a group buy closes. -#}
 {% set slides = [] %}
-{% for r in picks + rest %}
-{% set _ = slides.append(dict(name=r.name, href=r.url | address, pic="/img/" ~ r.photo if r.photo else "", price=r.price or "No price shown")) %}
+{% for _title, rows, _id, _large, buys in parts %}
+{% for r in rows %}
+{% set _ = slides.append(dict(name=r.name, href=r.href if buys else r.url | address, pic="/img/" ~ r.photo if r.photo else "", price=r.when if buys else r.price or "No price shown")) %}
+{% endfor %}
 {% endfor %}
 {{ fkp.loupe(slides, "Today" if today else "New", "Open listing", whole=true) }}
 {% endif %}
-{{ group("For you", picks, "picks", true) }}
-{{ group("Other new listings", rest, "rest", false) }}
+{% for part in parts %}{{ group(*part) }}{% endfor %}
 {% endblock %}

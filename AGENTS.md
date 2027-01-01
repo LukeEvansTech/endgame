@@ -20,12 +20,24 @@ holds what the code does not say.
 
 - **`/` opens Today until Settings says otherwise** (`web.HOMES`; the owner's decision,
   2027-01-01). Group buys was the home page before and is at `/buys`: a `/` link that carries
-  its `show`, `kind`, `conflict` or `q` still opens it. Today is the listings with the newest
-  `mailed` stamp, and a sweep gives every listing of one mail the same stamp: a mail of
-  group buys alone, or the weekly one, leaves the last listings there. The stamp is also set
-  when nobody takes the email, so Today follows the sweeps either way.
+  its `show`, `kind`, `conflict` or `q` still opens it.
+- **Today is what the last sweep saw for the first time** (the owner's decision, 2027-01-01):
+  the group buys, then the shops' listings, whose `first_seen` lies between the start and the
+  end of the last sweep that read anything (`runs.DELIVERED`). A sweep that found nothing new
+  leaves Today empty, with no older sweep's in its place; one that read nothing did not look
+  and changes nothing, and what it stored before it failed counts for the next sweep that
+  reads. As in the mail, a baseline's buys, interest checks and a buy he turned down are left
+  out, and an interest check that became a sale is new when a mail first announces it. A
+  shop's page for a buy that is on Today is that buy, so it is not a listing there as well;
+  nor is a shop's page for an interest check or a buy he turned down (`groupbuys.new_in`). A
+  mail's entry in the history opens Group buys or New, never Today, which a later sweep
+  empties.
+- **Pre-orders and in-stock items are one part of Today.** A listing keeps at most eight of
+  the shop's labels (its product type, then its tags) and no stock field, and about half the
+  listings carry no label that says which of the two they are, so no rule splits them.
 - **A shop listing has no page and no rating.** Today and New draw in fieldkit's four views
-  (`web.BROWSE`, `new.html`), and the viewer's link is the shop's address.
+  (`web.BROWSE`, `new.html`), and the viewer's link is the shop's address. A group buy on Today
+  links where Group buys links it (`web.buy_link`) and is rated there, not on Today.
 - **`ENDGAME_SCHEDULE=off` turns the watch off.** The collection and the group buys are useful
   with no shop being read. The Runs page then says so and has no run-now button.
 - **`/img/{name}` answers without sign-in**, because the mail shows the same photos and a mail
