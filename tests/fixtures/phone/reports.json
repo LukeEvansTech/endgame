@@ -40,7 +40,7 @@
       "kind": "bars",
       "title": "Spend by kind",
       "note": "Covers 6 of 7 pieces: the ones with a price paid. 2 of those prices are estimates. Cancelled and refunded orders are left out.",
-      "empty": "No piece with a price paid yet.",
+      "empty": "No piece has a price paid yet, cancelled and refunded orders aside.",
       "rows": [
         {
           "label": "keyboard",
@@ -72,7 +72,7 @@
       "kind": "bars",
       "title": "Spend by year",
       "note": "Covers 6 of 7 pieces: the ones with a price paid and a date bought. 2 of those prices are estimates. Cancelled and refunded orders are left out.",
-      "empty": "No piece with a price paid and a date bought yet.",
+      "empty": "No piece has a price paid and a date bought yet, cancelled and refunded orders aside.",
       "rows": [
         {
           "label": "2022",
@@ -121,25 +121,25 @@
     {
       "kind": "bars",
       "title": "Group buys by month",
-      "note": "Covers 4 of 6 group buys tracked, by launch month: 2 have only a quarter or no date yet. Tracking covers keyboards since Tue 3 Feb 2026 and keycaps since Tue 20 Jan 2026, so earlier months show only what was still listed then. Interest checks are left out.",
+      "note": "Covers 3 of 5 group buys tracked, by launch month: 2 have only a quarter or no date yet. Tracking covers keyboards since Tue 3 Feb 2026 and keycaps since Tue 20 Jan 2026, so earlier months show only what was still listed then. Interest checks are left out, and so is a buy that left the list before it closed.",
       "empty": "No group buy with a launch month yet.",
       "rows": [
         {
           "label": "Jan 2026 keycaps",
           "value": 1,
           "text": "1",
-          "share": 0.5
+          "share": 1.0
         },
         {
           "label": "Feb 2026 keyboards",
           "value": 1,
           "text": "1",
-          "share": 0.5
+          "share": 1.0
         },
         {
           "label": "Feb 2026 keycaps",
-          "value": 2,
-          "text": "2",
+          "value": 1,
+          "text": "1",
           "share": 1.0
         }
       ]

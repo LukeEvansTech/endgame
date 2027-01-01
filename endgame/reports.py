@@ -22,6 +22,7 @@ BACK = ("cancel", "refund")  # how a state starts when the order is off: not spe
 
 
 def pounds(value: float) -> str:
+    # whole pounds: most prices are estimates, and pence would claim more than the sums know
     return f"£{round(value):,}"
 
 
@@ -132,7 +133,7 @@ def by_kind(priced: list[dict[str, Any]], of: int) -> dict[str, Any]:
         "Spend by kind",
         [spent(k, groups[k]) for k in sorted(groups, key=lambda k: (-paid(groups[k]), k))],
         note=covers(groups, of, "a price paid"),
-        empty="No piece with a price paid yet.",
+        empty="No piece has a price paid yet, cancelled and refunded orders aside.",
     )
 
 
@@ -150,7 +151,8 @@ def by_year(priced: list[dict[str, Any]], of: int, today: dt.date) -> dict[str, 
         "Spend by year",
         [spent(str(y), groups.get(y, []), " so far" if y == today.year else "") for y in years],
         note=covers(groups, of, "a price paid and a date bought"),
-        empty="No piece with a price paid and a date bought yet.",
+        empty="No piece has a price paid and a date bought yet, cancelled and refunded orders"
+        " aside.",
     )
 
 
@@ -194,17 +196,20 @@ def oldest(waiting: list[dict[str, Any]], today: dt.date) -> dict[str, Any]:
 
 def launches(con: sqlite3.Connection, tz: str) -> dict[str, Any]:
     """Group buys by the month they launch, keyboards and keycaps apart. An interest check is
-    no sale yet, and a launch given as a quarter ("Q1 2027") or not at all has no month."""
+    no sale yet, and a launch given as a quarter ("Q1 2027") or not at all has no month. A buy
+    marked gone left the list while it still looked open: cancelled, or joined to another
+    row that is the same sale, so it is not one more launch."""
     counts: dict[tuple[dt.date, str], int] = {}
     began: dict[str, str] = {}
     sales = 0
     for row in con.execute(
-        "SELECT source = ? keyboard, launch, interest, first_seen FROM buys ORDER BY first_seen",
+        "SELECT source = ? keyboard, launch, interest OR gone skip, first_seen FROM buys"
+        " ORDER BY first_seen",
         (groupbuys.KEYBOARDS,),
     ):
         kind = "keyboards" if row["keyboard"] else "keycaps"
         began.setdefault(kind, pages.day(row["first_seen"], tz))
-        if row["interest"]:
+        if row["skip"]:
             continue
         sales += 1
         month = day(row["launch"][:7] + "-01")
@@ -217,7 +222,7 @@ def launches(con: sqlite3.Connection, tz: str) -> dict[str, Any]:
     since = " and ".join(f"{kind} since {said}" for kind, said in sorted(began.items()))
     note += (
         f". Tracking covers {since}, so earlier months show only what was still listed then."
-        " Interest checks are left out."
+        " Interest checks are left out, and so is a buy that left the list before it closed."
     )
     return fk.bars(
         "Group buys by month",
@@ -249,11 +254,16 @@ def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str
         " had when it was first read is left out, and so are listings a Never word hides.",
         empty="No whole week of watching the shops yet.",
     )
-    # The same weeks, counted over the sweeps that read a listing: a week with none was not
-    # watched, and its nought is no quiet week.
-    read = con.execute("SELECT started FROM runs WHERE listings > 0")
+    # The same weeks, counted over the sweeps that read a listing from a shop (runs.listings
+    # counts the group buy trackers too): a week with none was not watched, and its nought is
+    # no quiet week.
+    read = con.execute(
+        "SELECT r.started FROM runs r JOIN run_sources s ON s.run_id = r.id"
+        " JOIN seen_sources b ON b.source = s.name WHERE s.count > 0"
+    )
     sweeps = fk.weekly("", first + [r["started"] for r in read], tz=tz, now=now)
-    unread = sum(1 for panel in sweeps["panels"] for p in panel["points"] if not p["value"])
+    watched = {p["at"] for panel in sweeps["panels"] for p in panel["points"] if p["value"]}
+    unread = sum(1 for panel in one["panels"] for p in panel["points"] if p["at"] not in watched)
     if unread:
         shows = "it shows" if unread == 1 else "they show"
         one["note"] += f" No sweep read a shop in {unread} of these weeks, so {shows} none."

@@ -44,7 +44,8 @@ BUYS = [  # source, key, launch, first seen, interest, gone
     ("alexotos", "a3", "", "2026-02-04 08:00:00", 0, 0),  # a sale with no date yet
     ("KeycapLendar", "k1", "2026-01-15", "2026-01-20 08:00:00", 0, 0),
     ("KeycapLendar", "k2", "2026-02", "2026-01-20 08:00:00", 0, 0),  # a month and no day
-    ("KeycapLendar", "k3", "2026-02-20", "2026-01-21 08:00:00", 0, 1),  # off the list since
+    # off the list while it looked open: cancelled, or the same sale as another row
+    ("KeycapLendar", "k3", "2026-02-20", "2026-01-21 08:00:00", 0, 1),
     ("KeycapLendar", "k4", "Q2 2026", "2026-01-21 08:00:00", 0, 0),  # a quarter has no month
 ]
 BASELINED = [("Sample Keys", "2026-02-24 09:05:00"), ("Example Caps", "2026-03-05 09:05:00")]
@@ -62,10 +63,16 @@ LISTINGS = [  # shop, key, first seen, judged, dropped
 SWEEPS = ["2026-02-24 09:00:00", "2026-03-03 09:00:00", "2026-03-10 09:00:00"]
 
 
-def sweep(db, started, listings=40):
-    db.run(
-        "INSERT INTO runs (started, status, listings) VALUES (?, 'success', ?)", started, listings
+def sweep(db, started, shop=40, tracker=0):
+    """A sweep, and what it read from a shop and from a group buy tracker."""
+    run_id = db.run(
+        "INSERT INTO runs (started, status, listings) VALUES (?, 'success', ?)",
+        *(started, shop + tracker),
     )
+    for name, count in (("Sample Keys", shop), ("KeycapLendar", tracker)):
+        db.run(
+            "INSERT INTO run_sources (run_id, name, count) VALUES (?, ?, ?)", run_id, name, count
+        )
 
 
 @pytest.fixture
@@ -235,12 +242,13 @@ def test_group_buys_are_counted_by_launch_month_and_kind(seeded):
     assert [(r["label"], r["value"]) for r in one["rows"]] == [
         ("Jan 2026 keycaps", 1),
         ("Feb 2026 keyboards", 1),
-        ("Feb 2026 keycaps", 2),  # the one since taken off the list launched all the same
+        ("Feb 2026 keycaps", 1),
     ]
     assert one["note"] == (
-        "Covers 4 of 6 group buys tracked, by launch month: 2 have only a quarter or no date yet."
+        "Covers 3 of 5 group buys tracked, by launch month: 2 have only a quarter or no date yet."
         " Tracking covers keyboards since Tue 3 Feb 2026 and keycaps since Tue 20 Jan 2026, so"
-        " earlier months show only what was still listed then. Interest checks are left out."
+        " earlier months show only what was still listed then. Interest checks are left out, and"
+        " so is a buy that left the list before it closed."
     )
 
 
@@ -258,7 +266,8 @@ def test_new_listings_are_counted_in_whole_weeks_without_a_first_read(seeded):
 def test_a_week_no_sweep_read_a_shop_in_is_not_a_quiet_week(blank):
     _, db = blank
     db.run("INSERT INTO seen_sources (source, baselined) VALUES (?, ?)", *BASELINED[0])
-    sweep(db, "2026-03-03 09:00:00", listings=0)  # it ran, and read nothing
+    sweep(db, "2026-02-10 09:00:00")  # a sample before the first baseline starts no count
+    sweep(db, "2026-03-03 09:00:00", shop=0, tracker=12)  # it ran, and read no shop
     sweep(db, "2026-03-10 09:00:00")
     one = section(db, "New listings each week")
     # the week after the first read is a whole week, with or without a new listing in it
