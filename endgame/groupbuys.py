@@ -481,14 +481,21 @@ def bare(url: str) -> str:
 def new_in(
     db: DB, today: dt.date, regions: tuple[str, ...], since: str, until: str
 ) -> tuple[list[dict], set[str]]:
-    """Today's group buys: first listed between two ledger times, open or coming and, as in the
-    mail, never a baseline's, an interest check or one he turned down. With them, the addresses
-    (``bare``) Today shows no shop listing at: a shop's page for one of these is that buy, not a
-    listing as well, and one for any interest check or buy he turned down is neither."""
+    """Today's group buys: first listed between two ledger times, or first announced then, as an
+    interest check that became a sale is. Open or coming and, as in the mail, never a
+    baseline's, an interest check or one he turned down. With them, the addresses (``bare``)
+    Today shows no shop listing at: a shop's page for one of these is that buy, not a listing as
+    well, and one for any interest check or buy he turned down is neither."""
+
+    def then(stamp: str | None) -> bool:
+        return stamp is not None and since <= stamp <= until
+
     new = [
         b
         for b in find(db, today, regions) + find(db, today, regions, "coming")
-        if since <= b["first_seen"] <= until and b["announced"] != "baseline" and b["vote"] != "bad"
+        if (then(b["first_seen"]) or then(b["announced"]))
+        and b["announced"] != "baseline"
+        and b["vote"] != "bad"
     ]
     rows = db.all("SELECT url, vendors FROM buys WHERE vote = 'bad' OR interest")
     skip = new + [{"url": r["url"], "vendors": json.loads(r["vendors"])} for r in rows]

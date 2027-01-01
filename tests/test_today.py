@@ -30,9 +30,11 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     assert '<a class="btn" href="/buys">Open Group buys</a>' in empty
     assert '<a class="btn" href="/new">Open New</a>' in empty
     state["shop"].append(item("3", "Older One"))
-    state["buys"].append(buy("earlier", "GMK Earlier", 20))
+    state["buys"] += [buy("earlier", "GMK Earlier", 20), buy("check", "Board Check", None)]
+    state["buys"][-1]["interest"] = True
     sweep.run(db, s)
-    assert "Older One" in client.get("/today").text
+    earlier = client.get("/today").text
+    assert "Older One" in earlier and "GMK Earlier" in earlier and "Board Check" not in earlier
     state["like"] = {"A Pick": (3, "a made-up reason")}
     state["shop"] += [item("4", "Plain One"), item("5", "A Pick")]
     # a shop's own page for a buy: one new today, one turned down, one an earlier sweep found
@@ -40,6 +42,8 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
         collect.Item(key, f"{key} At The Shop", f"https://near.example/{key}", "10.00 USD")
         for key in ("fresh", "no", "earlier")
     ]
+    # an interest check that became a sale is a new group buy, whenever it was first listed
+    state["buys"][-1] = buy("check", "Board Check", 35)
     state["buys"] += [
         buy("soon", "GMK Soon", 40, launch=3),
         buy("fresh", "GMK Fresh", 25),
@@ -61,8 +65,8 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     page = client.get("/today").text
     # one viewer over both kinds: the group buys, open then coming, then the listings, the pick
     # first; nothing an earlier sweep found, and nothing to rate
-    assert 'class="loupe loupe-whole"' in page and page.count('class="loupe-slide"') == 5
-    names = ("GMK Fresh", "GMK Soon", "A Pick", "Plain One", "earlier At The Shop")
+    assert 'class="loupe loupe-whole"' in page and page.count('class="loupe-slide"') == 6
+    names = ("GMK Fresh", "Board Check", "GMK Soon", "A Pick", "Plain One", "earlier At The Shop")
     order = [page.index(f">{name}</a></h2>") for name in names]
     assert order == sorted(order)
     assert not any(old in page for old in ("Older One", "GMK Earlier", "GMK Old", "Turned Down"))
@@ -86,7 +90,7 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     assert "loupe-whole" not in cards and cards.count("grid-big") == 1
     assert 'data-find="buys listings"' in cards and 'data-find="buys listings"' not in page
     heads = [
-        cards.index('<h2>Group buys</h2><span class="muted num">2</span>'),
+        cards.index('<h2>Group buys</h2><span class="muted num">3</span>'),
         cards.index('<h2>Pre-orders and in stock</h2><span class="muted num">3</span>'),
     ]
     assert heads == sorted(heads) and '<form class="rating"' not in cards
@@ -112,7 +116,7 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     shop, buys = state["shop"], state["buys"]
     state["shop"] = state["buys"] = None
     sweep.run(db, s)
-    assert client.get("/today").text.count('class="loupe-slide"') == 5
+    assert client.get("/today").text.count('class="loupe-slide"') == 6
     # a sweep that found nothing new empties Today: nothing older takes its place
     state["shop"], state["buys"] = shop, buys
     sweep.run(db, s)
