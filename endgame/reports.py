@@ -26,12 +26,18 @@ def pounds(value: float) -> str:
     return f"£{round(value):,}"
 
 
-def day(text: str) -> dt.date | None:
-    """The day a stamp or one of the dataset's dates starts with; None for text that has none."""
+def day(text: str, tz: str) -> dt.date | None:
+    """The day of one of the dataset's dates as the pages show it: a day as written, a time in
+    the app's zone. None for text that is neither."""
     try:
-        return dt.date.fromisoformat(text[:10])
+        return dt.date.fromisoformat(text)
+    except ValueError:
+        pass
+    try:
+        at = dt.datetime.fromisoformat(text)
     except ValueError:
         return None
+    return (at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc)).astimezone(ZoneInfo(tz)).date()
 
 
 def dmy(date: dt.date) -> str:
@@ -43,15 +49,19 @@ def months(since: dt.date, today: dt.date) -> int:
     return (today.year - since.year) * 12 + today.month - since.month - (today.day < since.day)
 
 
-def pieces(con: sqlite3.Connection) -> list[dict[str, Any]]:
+def pieces(con: sqlite3.Connection, tz: str, today: dt.date) -> list[dict[str, Any]]:
     """Every piece with the state the phone last gave it, else the dataset's, and the day it
-    was bought."""
+    was bought. A day still to come is a mistake in the dataset, and no date to count from."""
     rows = con.execute(
         "SELECT c.item, c.category, c.vendor, c.bought, c.gbp_paid paid, c.gbp_is_estimate est,"
         " c.seller_status, COALESCE(s.state, c.state) state"
         " FROM collection c LEFT JOIN piece_states s ON s.id = c.id"
     )
-    return [dict(row) | {"day": day(row["bought"])} for row in rows]
+    out = []
+    for row in rows:
+        bought = day(row["bought"], tz)
+        out.append(dict(row) | {"day": bought if bought and bought <= today else None})
+    return out
 
 
 def paid(some: list[dict[str, Any]]) -> float:
@@ -149,8 +159,8 @@ def by_year(priced: list[dict[str, Any]], of: int, today: dt.date) -> dict[str, 
     for p in priced:
         if p["day"]:
             groups.setdefault(p["day"].year, []).append(p)
-    # shortcut: every year from the first to the last is a bar, so one mistyped date (2202)
-    # draws the empty years up to it; bound the span if the dataset ever holds one.
+    # shortcut: every year from the first to the last is a bar, so one date mistyped long ago
+    # (1017) draws the empty years after it; bound the span if the dataset ever holds one.
     years = range(min(groups), max(groups) + 1) if groups else ()
     return fk.bars(
         "Spend by year",
@@ -168,7 +178,7 @@ def age(since: dt.date, today: dt.date) -> str:
         return pages.count(whole // 12, "year")
     if whole >= 1:
         return pages.count(whole, "month")
-    return pages.count(max((today - since).days, 0), "day")
+    return pages.count((today - since).days, "day")
 
 
 def oldest(waiting: list[dict[str, Any]], today: dt.date) -> dict[str, Any]:
@@ -200,9 +210,10 @@ def oldest(waiting: list[dict[str, Any]], today: dt.date) -> dict[str, Any]:
 
 
 def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]:
-    """Listings the shops added in each whole week. One stored before its shop's first read
-    was marked seen is the baseline's, whatever has judged it since, and one a Never word hides
-    is not on the New page, so neither is counted."""
+    """Listings first seen in each whole week: a sweep stamps a listing when it stores it, not
+    when the shop put it up. One stored before its shop's first read was marked seen is the
+    baseline's, whatever has judged it since, and one a Never word hides is not on the New
+    page, so neither is counted."""
     # The first baseline says when the count began. weekly leaves that week out as a part
     # week, so the stamp is never a point, and the first whole week is not lost.
     began = con.execute("SELECT MIN(baselined) t FROM seen_sources").fetchone()["t"]
@@ -217,8 +228,8 @@ def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str
         noun="listing",
         tz=tz,
         now=now,
-        note="Listings the shops added in each whole week, Monday to Sunday. What a shop already"
-        " had when it was first read is left out, and so are listings a Never word hides.",
+        note="Listings first seen in each whole week, Monday to Sunday. What a shop already had"
+        " when it was first read is left out, and so are listings a Never word hides.",
         empty="No whole week of watching the shops yet.",
     )
     # The same weeks, counted over the sweeps that read a listing from a shop (runs.listings
@@ -231,12 +242,14 @@ def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str
     sweeps = fk.weekly("", first + [r["started"] for r in read], tz=tz, now=now)
     watched = {p["at"] for panel in sweeps["panels"] for p in panel["points"] if p["value"]}
     for panel in one["panels"]:
-        unread = sum(1 for p in panel["points"] if not p["value"] and p["at"] not in watched)
+        unread = [p for p in panel["points"] if not p["value"] and p["at"] not in watched]
+        for point in unread:  # "Week of 2 Mar 2026 · 0 listings" would call it a quiet week
+            point["label"] = point["label"].rsplit(" · ", 1)[0] + " · no shop read"
         if unread:
             # weekly's sentence compares the weeks as counted: not one to make across a gap
-            shows = "it shows" if unread == 1 else "they show"
+            shows = "it shows" if len(unread) == 1 else "they show"
             panel["sentence"] = (
-                f"No sweep read a shop in {unread} of these weeks, so {shows} none and the"
+                f"No sweep read a shop in {len(unread)} of these weeks, so {shows} none and the"
                 " weeks are not compared."
             )
     return one
@@ -249,7 +262,7 @@ def build(
     ``now`` is for a test that must not hang on the clock."""
     now = now or dt.datetime.now(dt.timezone.utc)
     today = now.astimezone(ZoneInfo(tz)).date()
-    every = pieces(con)
+    every = pieces(con, tz, today)
     waiting = [p for p in every if collection.group(p["state"]) == "open"]
     kept = [p for p in every if not p["state"].lower().startswith(BACK)]
     priced = [p for p in kept if p["paid"] is not None]

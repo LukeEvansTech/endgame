@@ -121,7 +121,7 @@
     {
       "kind": "trend",
       "title": "New listings each week",
-      "note": "Listings the shops added in each whole week, Monday to Sunday. What a shop already had when it was first read is left out, and so are listings a Never word hides.",
+      "note": "Listings first seen in each whole week, Monday to Sunday. What a shop already had when it was first read is left out, and so are listings a Never word hides.",
       "empty": "No whole week of watching the shops yet.",
       "panels": [
         {

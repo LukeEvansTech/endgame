@@ -257,21 +257,41 @@ def test_a_week_no_sweep_read_a_shop_in_is_not_a_quiet_week(blank):
     assert one["panels"][0]["sentence"] == (
         "No sweep read a shop in 1 of these weeks, so it shows none and the weeks are not compared."
     )
+    assert [p["label"] for p in one["panels"][0]["points"]] == [
+        "Week of 2 Mar 2026 · no shop read",
+        "Week of 9 Mar 2026 · 0 listings",  # read, and quiet
+        "Week of 16 Mar 2026 · 1 listing",
+    ]
 
 
 def test_a_date_that_is_not_one_is_no_date(blank):
     _, db = blank
+    dates = ["spring 2025", "2026-03-19"]  # no date at all, and a day still to come
     collection.replace(
         db,
         [
-            {"id": "P1", "item": "Piece", "date": "spring 2025", "gbp_paid": 10}
+            {"id": f"P{n}", "item": "Piece", "date": date, "gbp_paid": 10}
             | {"state": "chase: not shipped"}
+            for n, date in enumerate(dates)
         ],
     )
     sections = built(db)
     assert [drawn(one) for one in sections[2:]] == [[]] * 3
     assert sections[3]["empty"] == "Nothing on order has a date bought."
-    assert sections[1]["rows"][0]["text"] == "£10 · 1 piece"
+    assert sections[1]["rows"][0]["text"] == "£20 · 2 pieces"
+    assert sections[0]["items"][1]["note"] == "no pieces, 2 more undated"
+
+
+def test_a_time_bought_is_a_day_in_the_apps_zone(blank):
+    _, db = blank
+    collection.replace(
+        db,
+        [
+            {"id": "P1", "item": "Piece", "date": "2025-12-31T23:30:00-05:00", "gbp_paid": 7}
+            | {"state": "received"}
+        ],
+    )
+    assert [r["label"] for r in section(db, "Spend by year")["rows"]] == ["2026"]
 
 
 def test_an_empty_database_says_so_in_every_section(blank):
