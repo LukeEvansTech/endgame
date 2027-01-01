@@ -53,11 +53,11 @@ LISTINGS = [  # shop, key, first seen, judged, dropped
 SWEEPS = ["2026-02-24 09:00:00", "2026-03-03 09:00:00", "2026-03-10 09:00:00"]
 
 
-def sweep(db, started, shop=40, tracker=0):
+def sweep(db, started, shop=40, tracker=0, finished=None):
     """A sweep, and what it read from a shop and from a group buy tracker."""
     run_id = db.run(
-        "INSERT INTO runs (started, status, listings) VALUES (?, 'success', ?)",
-        *(started, shop + tracker),
+        "INSERT INTO runs (started, finished, status, listings) VALUES (?, ?, 'success', ?)",
+        *(started, finished or started, shop + tracker),
     )
     for name, count in (("Sample Keys", shop), ("KeycapLendar", tracker)):
         db.run(
@@ -241,18 +241,14 @@ def test_a_week_no_sweep_read_a_shop_in_is_not_a_quiet_week(blank):
     db.run("INSERT INTO seen_sources (source, baselined) VALUES (?, ?)", *BASELINED[0])
     sweep(db, "2026-02-10 09:00:00")  # a sample before the first baseline starts no count
     sweep(db, "2026-03-03 09:00:00", shop=0, tracker=12)  # it ran, and read no shop
-    sweep(db, "2026-03-15 23:59:00")  # it began on Sunday and stored what it read on Monday
-    db.run(
-        "INSERT INTO listings (source, key, name, url, first_seen, last_seen) VALUES"
-        " ('Sample Keys', 'n', 'Example', 'https://shop.example/', ?, ?)",
-        *["2026-03-16 00:01:00"] * 2,
-    )
+    # it began on Sunday and ended on Monday: both weeks were watched, new listing or none
+    sweep(db, "2026-03-15 23:59:00", finished="2026-03-16 00:02:00")
     one = section(db, "New listings each week", now=NOW + dt.timedelta(days=7))
     # the week after the first read is a whole week, with or without a new listing in it
     assert [(p["at"], p["value"]) for p in one["panels"][0]["points"]] == [
         ("2026-03-02", 0.0),
         ("2026-03-09", 0.0),
-        ("2026-03-16", 1.0),  # a week with a listing in it was watched
+        ("2026-03-16", 0.0),
     ]
     assert one["panels"][0]["sentence"] == (
         "No sweep read a shop in 1 of these weeks, so it shows none and the weeks are not compared."
@@ -260,7 +256,7 @@ def test_a_week_no_sweep_read_a_shop_in_is_not_a_quiet_week(blank):
     assert [p["label"] for p in one["panels"][0]["points"]] == [
         "Week of 2 Mar 2026 · no shop read",
         "Week of 9 Mar 2026 · 0 listings",  # read, and quiet
-        "Week of 16 Mar 2026 · 1 listing",
+        "Week of 16 Mar 2026 · 0 listings",
     ]
 
 
@@ -280,6 +276,9 @@ def test_a_date_that_is_not_one_is_no_date(blank):
     assert sections[3]["empty"] == "Nothing on order has a date bought."
     assert sections[1]["rows"][0]["text"] == "£20 · 2 pieces"
     assert sections[0]["items"][1]["note"] == "no pieces, 2 more undated"
+    # a time at the calendar's edge has no day in a zone behind or ahead of it
+    assert reports.day("0001-01-01T00:00:00Z", "America/New_York") is None
+    assert reports.day("9999-12-31T23:59:59Z", "Asia/Tokyo") is None
 
 
 def test_a_time_bought_is_a_day_in_the_apps_zone(blank):

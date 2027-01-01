@@ -28,16 +28,18 @@ def pounds(value: float) -> str:
 
 def day(text: str, tz: str) -> dt.date | None:
     """The day of one of the dataset's dates as the pages show it: a day as written, a time in
-    the app's zone. None for text that is neither."""
+    the app's zone. None for text that is neither, and for a time at the calendar's edge that
+    has no day in that zone."""
     try:
         return dt.date.fromisoformat(text)
     except ValueError:
         pass
     try:
         at = dt.datetime.fromisoformat(text)
-    except ValueError:
+        at = at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc)
+        return at.astimezone(ZoneInfo(tz)).date()
+    except (ValueError, OverflowError):
         return None
-    return (at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc)).astimezone(ZoneInfo(tz)).date()
 
 
 def dmy(date: dt.date) -> str:
@@ -236,10 +238,12 @@ def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str
     # counts the group buy trackers too): a week with none was not watched, and its nought is
     # no quiet week.
     read = con.execute(
-        "SELECT r.started FROM runs r JOIN run_sources s ON s.run_id = r.id"
+        "SELECT r.started, r.finished FROM runs r JOIN run_sources s ON s.run_id = r.id"
         " JOIN seen_sources b ON b.source = s.name WHERE s.count > 0"
     )
-    sweeps = fk.weekly("", first + [r["started"] for r in read], tz=tz, now=now)
+    # a sweep that began on Sunday night and ended on Monday read its shops in both weeks
+    ran = [at for r in read for at in (r["started"], r["finished"]) if at]
+    sweeps = fk.weekly("", first + ran, tz=tz, now=now)
     watched = {p["at"] for panel in sweeps["panels"] for p in panel["points"] if p["value"]}
     for panel in one["panels"]:
         unread = [p for p in panel["points"] if not p["value"] and p["at"] not in watched]
