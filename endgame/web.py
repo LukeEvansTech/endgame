@@ -413,6 +413,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         context=runs_context,
         run_now="/runs/now" if s.watch_on else None,
         status=None if s.watch_on else lambda _request: [off],
+        sources=sweep.SOURCES,
     )
 
     def job(trigger: str) -> bool:
@@ -471,6 +472,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         db=db,
         schedule=s.schedule if s.watch_on else "",
         tz=s.common.timezone,
+        sources=sweep.SOURCES,
     )
     phone.mount(app, db, s, delivered)
 
