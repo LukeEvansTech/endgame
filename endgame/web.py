@@ -28,6 +28,7 @@ from fieldkit import (
     runs,
     scheduler,
     verdict,
+    views,
 )
 from fieldkit.db import DB
 
@@ -39,8 +40,10 @@ SHELF_FILTERS = ("show", "category", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
 
+BUYS = "/buys"
 TABS = [
-    ("buys", "Group buys", "/"),
+    ("today", "Today", "/today"),
+    ("buys", "Group buys", BUYS),
     ("shelf", "Collection", "/collection"),
     ("orders", "On order", "/orders"),
     ("new", "New", "/new"),
@@ -49,6 +52,21 @@ TABS = [
     ("notifications", "Notifications", "/notifications"),
     ("settings", "Settings", "/settings"),
 ]
+# The pages of pictures, each with how it opens until one is chosen on Settings, and the pages
+# / may open, the first until one is chosen.
+BROWSE = [("today", "Today", "viewer", views.BROWSE), ("new", "New", "cards", views.BROWSE)]
+HOMES = [("/today", "Today"), (BUYS, "Group buys"), ("/new", "New"), ("/collection", "Collection")]
+# Shown on New and Today: judged, and not hidden by a Never word.
+SHOWN = "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0"
+
+
+def address(url: str) -> str:
+    """A listing's address as a page links it. It is the shop's own text: whitespace in it is
+    encoded, and one that is no web address opens New and never stops the page."""
+    try:
+        return pages.href(quote(url, safe=":/?#[]@!$&'()*+,;=%~"))
+    except ValueError:
+        return "/new"
 
 
 def piece_path(request: Request) -> str:
@@ -69,7 +87,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     app.add_middleware(guard.HostGuard, hosts=s.hosts)
 
     tpl = Jinja2Templates(directory=HERE / "templates")
-    tpl.env.filters.update(gbp=phone.gbp, piece_words=collection.words)
+    tpl.env.filters.update(gbp=phone.gbp, piece_words=collection.words, address=address)
     pages.register(tpl.env, "endgame", TABS, tz=s.common.timezone)
     pages.errors(
         app,
@@ -82,8 +100,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                 piece_path(req) + "#photo",
             ),
             "/likes": ("Back to Likes", "/likes"),
-            "/buy/{buy_id}/want": ("Open Group buys", "/"),
-            "/buy/{buy_id}/fav": ("Open Group buys", "/"),
+            "/buy/{buy_id}/want": ("Open Group buys", BUYS),
+            "/buy/{buy_id}/fav": ("Open Group buys", BUYS),
         },
     )
 
@@ -124,11 +142,18 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     shows, kinds = groupbuys.SHOWS, groupbuys.KINDS
 
-    @app.get("/", response_class=HTMLResponse)
+    @app.get("/")
+    def home(request: Request):
+        # Group buys was here: a link to it with its filters or its search still opens it.
+        filters = pages.list_filters(request, ("show", "kind", "conflict", "q"))
+        target = pages.href(BUYS, filters) if filters else views.home(db, HOMES)
+        return RedirectResponse(target, status_code=307)
+
+    @app.get(BUYS, response_class=HTMLResponse)
     def buys(request: Request, show: str = "", conflict: int = 0, kind: str = ""):
         """Group buys, the soonest deadline first."""
         if show not in shows or kind not in kinds:
-            raise pages.not_found("No such list of group buys", "Open Group buys", "/")
+            raise pages.not_found("No such list of group buys", "Open Group buys", BUYS)
         rows = groupbuys.find(db, today(), s.regions, show)
         if kind:
             rows = [r for r in rows if r["kind"] == kind]
@@ -177,11 +202,13 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                 # Versions are non-negative. An old, unversioned form can only reload the list.
                 if groupbuys.rate(db, buy_id, "" if rating == "clear" else rating, seen=version):
                     return RedirectResponse(
-                        pages.href("/", show=show, kind=kind) + f"#buy-{buy_id}", 303
+                        pages.href(BUYS, show=show, kind=kind) + f"#buy-{buy_id}", 303
                     )
             except verdict.Stale:
-                return RedirectResponse(pages.href("/", show=show, kind=kind, conflict=buy_id), 303)
-        raise pages.not_found("Group buy not found", "Open Group buys", "/")
+                return RedirectResponse(
+                    pages.href(BUYS, show=show, kind=kind, conflict=buy_id), 303
+                )
+        raise pages.not_found("Group buy not found", "Open Group buys", BUYS)
 
     @app.post("/buy/{buy_id}/fav")
     def buy_fav(
@@ -193,8 +220,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         show = back if back in shows else ""
         kind = kind if kind in kinds else ""
         if fav in ("on", "off") and groupbuys.favourite(db, buy_id, fav == "on"):
-            return RedirectResponse(pages.href("/", show=show, kind=kind) + f"#buy-{buy_id}", 303)
-        raise pages.not_found("Group buy not found", "Open Group buys", "/")
+            return RedirectResponse(pages.href(BUYS, show=show, kind=kind) + f"#buy-{buy_id}", 303)
+        raise pages.not_found("Group buy not found", "Open Group buys", BUYS)
 
     def mail_want(fields: dict[str, str], undo: bool = False):
         """A Good or Bad pressed in a mail already sent, set through the page's own write. Undo puts back
@@ -210,11 +237,11 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             raise HTTPException(400)
         row = db.one("SELECT * FROM buys WHERE id = ?", buy_id)
         if row is None:
-            raise pages.not_found("Group buy not found", "Open Group buys", "/")
+            raise pages.not_found("Group buy not found", "Open Group buys", BUYS)
         # the Open button goes to the list that shows the buy: one not open yet is on Coming up
         coming = not groupbuys.shape(row, today(), s.regions)["open"]
         show = "interest" if row["interest"] else "coming" if coming else ""
-        name, back = row["name"], pages.href("/", show=show) + f"#buy-{buy_id}"
+        name, back = row["name"], pages.href(BUYS, show=show) + f"#buy-{buy_id}"
         if not undo:
             replaced, rev = groupbuys.rate(db, buy_id, rating) or ("", 0)
             title = verdict.WORDS[rating][0]
@@ -300,21 +327,28 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             total=sum(i["gbp_paid"] or 0 for i in items),
         )
 
+    def listings(request: Request, nav: str, shown: list, **ctx):
+        """New and Today: the same listings page, the picks first."""
+        picks = [r for r in shown if r["liked"] >= 2]
+        rest = [r for r in shown if r["liked"] < 2]
+        return page(request, "new.html", nav, picks=picks, rest=rest, **ctx)
+
     @app.get("/new", response_class=HTMLResponse)
     def new(request: Request):
         shown = db.all(
             # A month, not a count: the mail sends a burst's overflow here, all of it.
-            "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0"
-            " AND first_seen >= datetime('now', '-30 days')"
+            f"{SHOWN} AND first_seen >= datetime('now', '-30 days')"
             " ORDER BY first_seen DESC, liked DESC, name"
         )
-        return page(
-            request,
-            "new.html",
-            "new",
-            picks=[r for r in shown if r["liked"] >= 2],
-            rest=[r for r in shown if r["liked"] < 2],
-        )
+        return listings(request, "new", shown)
+
+    @app.get("/today", response_class=HTMLResponse)
+    def last_mail(request: Request):
+        """The listings of the last mail that carried any: a sweep gives every listing of one
+        mail the same stamp. A mail of group buys alone, or the weekly one, leaves them here."""
+        stamp = db.one("SELECT MAX(mailed) at FROM listings")["at"]
+        shown = db.all(f"{SHOWN} AND mailed = ? ORDER BY liked DESC, name", stamp)
+        return listings(request, "today", shown, mailed=stamp)
 
     @app.get("/likes", response_class=HTMLResponse)
     def likes_page(request: Request, saved: str = ""):
@@ -424,13 +458,10 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         pages.run_now(app, start=lambda trigger: runs.begin(db, job, trigger))
 
     pages.notifications_page(app, tpl, db=db, context=lambda _request: base("notifications"))
-    people.mount(
-        app,
-        tpl,
-        db=db,
-        common=s.common,
-        default=True,  # everybody gets the mail until they turn it off
-        context=lambda _request: base("settings"),
+    # everybody gets the mail until they turn it off; the page itself is the one below
+    people.mount(app, db=db, common=s.common, default=True)
+    views.mount(
+        app, tpl, db=db, pages=BROWSE, homes=HOMES, context=lambda _request: base("settings")
     )
 
     @app.get("/log")

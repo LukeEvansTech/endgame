@@ -284,11 +284,11 @@ def test_a_favourite_is_set_from_the_page_and_listed_on_its_own(env):
     )
     key = db.one("SELECT id FROM buys WHERE key = 'f'")["id"]
     client = TestClient(create_app(s, db), base_url=BASE)
-    assert "No favourites yet" in client.get("/?show=fav").text
-    assert f'formaction="/buy/{key}/fav" name="fav" value="on"' in client.get("/").text
+    assert "No favourites yet" in client.get("/buys?show=fav").text
+    assert f'formaction="/buy/{key}/fav" name="fav" value="on"' in client.get("/buys").text
     for _ in range(2):  # a set, so a second press of an old page changes nothing
         went = client.post(f"/buy/{key}/fav", data={"fav": "on", "back": "fav"})
-        assert went.url.path == "/" and went.url.query == b"show=fav"
+        assert went.url.path == "/buys" and went.url.query == b"show=fav"
         assert "GMK Favourite" in went.text and "GMK Other" not in went.text
     assert f'formaction="/buy/{key}/fav" name="fav" value="off"' in went.text
     client.post(f"/buy/{key}/fav", data={"fav": "off"})

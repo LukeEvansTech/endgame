@@ -212,7 +212,7 @@ def test_pages_health_and_metrics(env):
     s, db, _ = env
     sweep.run(db, s)
     client = TestClient(create_app(s, db), base_url=BASE)
-    for path in ("/", "/collection", "/orders", "/new", "/likes", "/runs"):
+    for path in ("/", "/today", "/buys", "/collection", "/orders", "/new", "/likes", "/runs"):
         assert client.get(path).status_code == 200
     assert client.get("/health").json()["ok"] is True
     body = client.get("/metrics").text
@@ -422,7 +422,7 @@ def test_sign_out_shows_only_when_set_and_no_page_shows_a_credential(env, monkey
     client = TestClient(create_app(config.load(), db), base_url=BASE)
     assert '<a href="/oauth2/logout">Sign out</a>' in client.get("/").text
     paths = (
-        "/",
+        "/buys",
         "/collection",
         "/orders",
         "/new",
@@ -565,9 +565,9 @@ def test_newer_rating_survives_old_tabs_and_unversioned_pages(env):
     key, version = db.one("SELECT id, vote_rev FROM buys")
     path = f"/buy/{key}/want"
     client = TestClient(create_app(s, db), base_url=BASE)
-    assert f'name="version" value="{version}"' in client.get("/").text
+    assert f'name="version" value="{version}"' in client.get("/buys").text
     client.post(path, data={"rating": "good", "version": version})
-    assert f'name="version" value="{version + 1}"' in client.get("/?show=mine").text
+    assert f'name="version" value="{version + 1}"' in client.get("/buys?show=mine").text
     client.post(path, data={"rating": "bad", "version": version + 1})
     for old in [{"rating": r, "version": version + 1} for r in ("clear", "good", "bad")] + [
         {"rating": "good"}
@@ -586,7 +586,7 @@ def test_newer_rating_survives_old_tabs_and_unversioned_pages(env):
         data={"rating": "clear", "version": version + 2, "back": "//elsewhere.test"},
         follow_redirects=False,
     )
-    assert clear.headers["location"] == f"/#buy-{key}"
+    assert clear.headers["location"] == f"/buys#buy-{key}"
     assert tuple(db.one("SELECT vote, vote_rev FROM buys")) == (None, version + 3)
 
 
@@ -600,19 +600,19 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     ]
     sweep.run(db, s)
     client = TestClient(create_app(s, db), base_url=BASE)
-    home = client.get("/").text
+    home = client.get("/buys").text
     assert home.index("GMK Soon") < home.index("GMK Late") and "KAT Coming" not in home
     assert "2 days left" in home and "https://near.example/soon" in home  # his own region first
-    coming = client.get("/?show=coming").text
+    coming = client.get("/buys?show=coming").text
     assert "KAT Coming" in coming and "SA Idea" in coming and "GMK Soon" not in coming
     # Opened with no end date recorded: open, after the dated ones.
     assert home.index("GMK Late") < home.index("KAT No End") and "KAT No End" not in coming
     assert "no end date yet" in home
-    assert "GMK" not in client.get("/?show=mine").text
+    assert "GMK" not in client.get("/buys?show=mine").text
     late, version = db.one("SELECT id, vote_rev FROM buys WHERE key = 'late'")
     path = f"/buy/{late}/want"
     assert client.post(path, data={"rating": "good", "version": version}).status_code == 200
-    mine = client.get("/?show=mine").text
+    mine = client.get("/buys?show=mine").text
     assert "GMK Late" in mine
     # The Good buy's button stands pressed and, with no value, would clear it; Bad would set.
     assert 'name="rating" value="clear" aria-pressed="true">Good<' in mine
@@ -627,12 +627,12 @@ def test_the_home_page_lists_open_buys_by_deadline_and_a_word_on_one_is_kept(env
     assert db.one("SELECT vote FROM buys WHERE id = ?", late)["vote"] is None
     assert client.post(path, data={"value": "5"}).status_code == 404
     assert client.post("/buy/999/want", data={"rating": "good"}).status_code == 404
-    assert client.get("/?show=nope").status_code == 404
+    assert client.get("/buys?show=nope").status_code == 404
     # A closed buy leaves the pages; a failed read changes nothing.
     state["buys"] = None
     sweep.run(db, s)
     assert db.one("SELECT COUNT(*) n FROM buys")["n"] == 5
-    assert ">Good<" in client.get("/").text
+    assert ">Good<" in client.get("/buys").text
 
 
 def test_the_first_read_is_a_baseline_and_a_new_buy_is_mailed_once(env):
@@ -676,10 +676,10 @@ def test_a_word_pressed_in_a_mail_already_sent_is_kept_once_and_undo_puts_it_bac
     assert client.get(want.replace("rating=good", "rating=bad")).status_code == 400  # not as signed
     page = client.get(want, headers=press).text
     assert "GMK Fresh is rated good." in page and word() == "good"
-    assert 'href="/#buy-' in page  # Open goes to the list the buy is on
-    assert 'href="/?show=coming#buy-' in client.get(later, headers=press).text
+    assert 'href="/buys#buy-' in page  # Open goes to the list the buy is on
+    assert 'href="/buys?show=coming#buy-' in client.get(later, headers=press).text
     client.get(want, headers=press)  # pressed twice: still the one word
-    assert word() == "good" and "GMK Fresh" in client.get("/?show=mine").text
+    assert word() == "good" and "GMK Fresh" in client.get("/buys?show=mine").text
     form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', page)) | {"undo": "1"}
     undone = client.post("/mail/want", data=form, headers={"origin": BASE})
     assert "GMK Fresh is unrated again." in undone.text and word() is None
@@ -810,7 +810,7 @@ def test_a_buy_links_to_the_uk_shop_and_to_its_own_page(env):
         "late": [("Open at Other UK", "https://other.example/l"), own("late")],
         "old": [own("old")],
     }
-    home = TestClient(create_app(s, db), base_url=BASE).get("/").text
+    home = TestClient(create_app(s, db), base_url=BASE).get("/buys").text
     db.run("UPDATE buys SET announced = NULL")
     sweep.run(db, s)
     for text in (home, state["html"]):
@@ -927,7 +927,7 @@ def test_a_closed_or_removed_buy_leaves_and_a_failed_read_mails_nothing(env):
     # The list now shows one closed early and no longer has another.
     state["buys"] = [buy("a", "GMK Closes", -1, live=False), buy("c", "GMK Stays", 5)]
     sweep.run(db, s)
-    home = TestClient(create_app(s, db), base_url=BASE).get("/").text
+    home = TestClient(create_app(s, db), base_url=BASE).get("/buys").text
     assert "GMK Stays" in home and "GMK Closes" not in home and "GMK Vanishes" not in home
     # Gone from the list, not from the record: his word on it is kept, and it can come back.
     assert db.one("SELECT vote, gone FROM buys WHERE key = 'b'")["vote"] == "good"

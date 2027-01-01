@@ -2,7 +2,11 @@
 
 My keyboards, keycap sets, switches and parts, and a daily watch for new releases I might like.
 
-- **Group buys**, the home page, shows open buys by deadline. Filter by keyboard or keycap,
+- **Today**, the page the app opens on, shows the listings of the last email that carried any,
+  in a photo viewer. With the email off for everybody it shows what that email would have carried.
+  Today and New each open as Viewer, Photos, Cards or List. Settings keeps that choice and
+  the page the app opens on.
+- **Group buys** shows open buys by deadline. Filter by keyboard or keycap,
   see launches in Coming up, and see everything due in the next seven days in Closing soon.
   Interest checks have their own list. Rate a board there and the rating follows it into
   the sale. Mail announces new buys.

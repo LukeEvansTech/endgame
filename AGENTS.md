@@ -5,7 +5,7 @@ holds what the code does not say.
 
 - Pipeline: `endgame/sweep.py` `run()` (sources, store, new since last time, never-words, model, mail
   and alert, then mark seen). The model prompt and verdict parsing: `judge.py`.
-  Group buys and their deadlines (one tracker's public list, read in the same sweep; the home page): `groupbuys.py`.
+  Group buys and their deadlines (one tracker's public list, read in the same sweep; the page `/buys`): `groupbuys.py`.
   The collection: `collection.py`. Sources: `sources.py`, which counts its reads by size in fieldkit's `read_sizes`. Pages: `web.py` and `templates/`. The phone's JSON (`/api/v1`, read-only but for a piece's state and photo, the likes, the verdict on a group buy and fieldkit's device registration): `phone.py`, the rate page in `web.py`;
   its fixtures in `tests/fixtures/phone` are copied into `endgame-ios`, so retake both when a shape changes. The scheduler, storage
   helpers, collectors, pieces' photos (`photos`), mail and metrics come from `fieldkit`; change them there, not here.
@@ -17,8 +17,14 @@ holds what the code does not say.
 
 ## Different from the shared shape, on purpose
 
-- **The home page is Group buys**, not the newest finds: a buy has a closing date and a new
-  listing does not, so the page that opens first is the one with deadlines on it.
+- **`/` opens Today until Settings says otherwise** (`web.HOMES`; the owner's decision,
+  2027-01-01). Group buys was the home page before and is at `/buys`: a `/` link that carries
+  its `show`, `kind`, `conflict` or `q` still opens it. Today is the listings with the newest
+  `mailed` stamp, and a sweep gives every listing of one mail the same stamp: a mail of
+  group buys alone, or the weekly one, leaves the last listings there. The stamp is also set
+  when nobody takes the email, so Today follows the sweeps either way.
+- **A shop listing has no page and no rating.** Today and New draw in fieldkit's four views
+  (`web.BROWSE`, `new.html`), and the viewer's link is the shop's address.
 - **`ENDGAME_SCHEDULE=off` turns the watch off.** The collection and the group buys are useful
   with no shop being read. The Runs page then says so and has no run-now button.
 - **`/img/{name}` answers without sign-in**, because the mail shows the same photos and a mail

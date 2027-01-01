@@ -140,13 +140,13 @@ def test_filters_and_rating_follow_a_board_from_interest_to_sale(calendar):
     groupbuys.store(db, [buy("caps", "Example Caps", 2)], day(0))
     groupbuys.combine(db, {"forum": [idea], boards.PT: [board("Other", end=14)]}, day(0))
     client = TestClient(web.create_app(s, db), base_url=BASE)
-    assert "Example TKL" not in client.get("/").text
-    assert "Example Caps" not in client.get("/?kind=keyboard").text
-    assert "Other" not in client.get("/?kind=keycap").text
-    assert client.get("/?kind=unknown").status_code == 404
-    path = "/?show=interest&kind=keyboard"
+    assert "Example TKL" not in client.get("/buys").text
+    assert "Example Caps" not in client.get("/buys?kind=keyboard").text
+    assert "Other" not in client.get("/buys?kind=keycap").text
+    assert client.get("/buys?kind=unknown").status_code == 404
+    path = "/buys?show=interest&kind=keyboard"
     assert "Example TKL" in client.get(path).text
-    assert "Example TKL" not in client.get("/?show=coming").text
+    assert "Example TKL" not in client.get("/buys?show=coming").text
     key, rev = db.one("SELECT id,vote_rev FROM buys WHERE interest=1")
     response = client.post(
         f"/buy/{key}/want",
@@ -157,7 +157,7 @@ def test_filters_and_rating_follow_a_board_from_interest_to_sale(calendar):
     assert groupbuys.due(db, TODAY, s.regions) == ([], [])
     sale = board("Example TKL", start=2, end=7)
     groupbuys.combine(db, {boards.PT: [sale]}, day(0))
-    assert "Example TKL" in client.get("/?show=coming&kind=keyboard").text
+    assert "Example TKL" in client.get("/buys?show=coming&kind=keyboard").text
     assert "Example TKL" not in client.get(path).text
     new, closing = groupbuys.due(db, TODAY, s.regions)
     assert not closing and [r["id"] for r in new] == [key]
@@ -168,7 +168,7 @@ def test_filters_and_rating_follow_a_board_from_interest_to_sale(calendar):
     groupbuys.favourite(db, key, True)
     _, closing = groupbuys.due(db, TODAY, s.regions)
     assert [r["id"] for r in closing] == [key]
-    assert "Example TKL" in client.get("/?show=closing&kind=keyboard").text
+    assert "Example TKL" in client.get("/buys?show=closing&kind=keyboard").text
     groupbuys.combine(db, {boards.PT: []}, day(0))
     assert "Example TKL" not in client.get(path).text
     assert not groupbuys.find(db, TODAY, s.regions, "mine")
