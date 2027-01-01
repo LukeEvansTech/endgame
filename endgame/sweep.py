@@ -395,8 +395,9 @@ def send(  # pylint: disable=too-many-arguments,too-many-positional-arguments,to
             *(subject, html, text, photos, "Endgame"),
         )
         # With common=, a mail that failed is one quiet alert until one has gone out.
-        # The history opens the page the mail is about: its buys, or its listings on Today.
-        about = "/buys" if new_buys or closing else "/today"
+        # The history opens the page the mail is about: its buys, or its listings on New, which
+        # keeps them after a later sweep has emptied Today.
+        about = "/buys" if new_buys or closing else "/new"
         notify.keep(db, subject, "", result, link=c.link(about), common=c)
     if result in ("sent", people.NOBODY) and picks:
         first, extra = picks[0], len(picks) - 1

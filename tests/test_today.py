@@ -45,8 +45,16 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
         buy("fresh", "GMK Fresh", 25),
         buy("no", "GMK Turned Down", 25),
     ]
+    # the sweep that first stores the listings crashes before it ranks them: it changes nothing,
+    # and the next sweep that reads finds them new
+    with monkeypatch.context() as crashing:
+        crashing.setattr(sweep, "rank", lambda *a: 1 / 0)
+        sweep.run(db, s)
+    assert "Older One" in client.get("/today").text
     sweep.run(db, s)
     db.run("UPDATE listings SET photo = 'made-up.jpg' WHERE key = '5'")
+    # a tracker's link to a shop's page can carry more than the shop's own address for it
+    db.run("UPDATE buys SET vendors = replace(vendors, '/no\"', '/no/?variant=1#top\"')")
     soon, no = (db.one("SELECT id FROM buys WHERE key = ?", k)["id"] for k in ("soon", "no"))
     db.run("UPDATE buys SET url = '', vendors = '[]' WHERE id = ?", soon)  # no address at all
     groupbuys.rate(db, no, "bad")
@@ -123,8 +131,8 @@ def test_settings_choose_the_home_page_and_each_view_and_old_links_open_group_bu
     state["shop"].append(item("3", "Plain One"))
     sweep.run(db, s)
     client = TestClient(create_app(s, db), base_url=BASE)
-    # the history opens the page a mail was about: its listings on Today, or its group buys
-    assert f'href="{BASE}/today"' in client.get("/notifications").text
+    # the history opens the page a mail was about: its listings on New, or its group buys
+    assert f'href="{BASE}/new"' in client.get("/notifications").text
     state["buys"].append(buy("new", "GMK Fresh", 25))
     sweep.run(db, s)
     assert f'href="{BASE}/buys"' in client.get("/notifications").text

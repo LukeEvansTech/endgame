@@ -472,21 +472,27 @@ def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], l
     return new, closing
 
 
+def bare(url: str) -> str:
+    """An address without its query, its fragment and a last slash, so a tracker's link to a
+    shop's page reads as the shop's own address for it."""
+    return url.split("#")[0].split("?")[0].rstrip("/")
+
+
 def new_in(
     db: DB, today: dt.date, regions: tuple[str, ...], since: str, until: str
 ) -> tuple[list[dict], set[str]]:
     """Today's group buys: first listed between two ledger times, open or coming and, as in the
     mail, never a baseline's, an interest check or one he turned down. With them, the addresses
-    Today shows no shop listing at: a shop's page for one of these is that buy, not a listing as
-    well, and one for an interest check or a buy he turned down is neither."""
-    listed = find(db, today, regions) + find(db, today, regions, "coming")
+    (``bare``) Today shows no shop listing at: a shop's page for one of these is that buy, not a
+    listing as well, and one for any interest check or buy he turned down is neither."""
     new = [
         b
-        for b in listed
+        for b in find(db, today, regions) + find(db, today, regions, "coming")
         if since <= b["first_seen"] <= until and b["announced"] != "baseline" and b["vote"] != "bad"
     ]
-    skip = new + [b for b in listed if b["vote"] == "bad"] + find(db, today, regions, "interest")
-    return new, {u for b in skip for u in [b["url"], *(v["url"] for v in b["vendors"])]}
+    rows = db.all("SELECT url, vendors FROM buys WHERE vote = 'bad' OR interest")
+    skip = new + [{"url": r["url"], "vendors": json.loads(r["vendors"])} for r in rows]
+    return new, {bare(u) for b in skip for u in [b["url"], *(v["url"] for v in b["vendors"])]}
 
 
 def nudges(db: DB, today: dt.date, regions: tuple[str, ...]) -> list[dict]:

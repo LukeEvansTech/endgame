@@ -360,13 +360,21 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         """What the last sweep that read anything saw for the first time: the group buys, then
         the shops' listings. A sweep that read nothing did not look, so it empties nothing; one
         that found nothing new leaves the page empty, with nothing older in its place."""
-        run = db.one(f"SELECT started, finished FROM runs WHERE {runs.DELIVERED} ORDER BY id DESC")
-        since, until = (run["started"], run["finished"]) if run else ("", "")
+        good = db.all(
+            f"SELECT id, finished FROM runs WHERE {runs.DELIVERED} ORDER BY id DESC LIMIT 2"
+        )
+        since = until = ""
+        if good:
+            # From the first run after the sweep before it: what a run stored and then crashed
+            # with is found new by the next sweep that reads.
+            after = good[1]["id"] if len(good) > 1 else 0
+            since = db.one("SELECT MIN(started) at FROM runs WHERE id > ?", after)["at"]
+            until = good[0]["finished"]
         buys, theirs = groupbuys.new_in(db, today(), s.regions, since, until)
         found = db.all(
             f"{SHOWN} AND first_seen BETWEEN ? AND ? ORDER BY liked DESC, name", since, until
         )
-        shown = [r for r in found if r["url"] not in theirs]
+        shown = [r for r in found if groupbuys.bare(r["url"]) not in theirs]
         return browse(
             request,
             "today",

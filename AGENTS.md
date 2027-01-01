@@ -25,10 +25,12 @@ holds what the code does not say.
   the group buys, then the shops' listings, whose `first_seen` lies between the start and the
   end of the last sweep that read anything (`runs.DELIVERED`). A sweep that found nothing new
   leaves Today empty, with no older sweep's in its place; one that read nothing did not look
-  and changes nothing. As in the mail, a baseline's buys, interest checks and a buy he turned
-  down are left out. A shop's page for a buy that is on Today is that buy, so it is not a
-  listing there as well; nor is a shop's page for an interest check or a buy he turned down
-  (`groupbuys.new_in`).
+  and changes nothing, and what it stored before it failed counts for the next sweep that
+  reads. As in the mail, a baseline's buys, interest checks and a buy he turned down are left
+  out. A shop's page for a buy that is on Today is that buy, so it is not a listing there as
+  well; nor is a shop's page for an interest check or a buy he turned down
+  (`groupbuys.new_in`). A mail's entry in the history opens New or Group buys, which keep
+  what it listed.
 - **Pre-orders and in-stock items are one part of Today.** A listing keeps at most eight of
   the shop's labels (its product type, then its tags) and no stock field, and about half the
   listings carry no label that says which of the two they are, so no rule splits them.
