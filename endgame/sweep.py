@@ -17,7 +17,19 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, design, images, mail, notify, people, read_sizes, runs, seen, verdict
+from fieldkit import (
+    collect,
+    design,
+    health,
+    images,
+    mail,
+    notify,
+    people,
+    read_sizes,
+    runs,
+    seen,
+    verdict,
+)
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -27,6 +39,8 @@ from . import boards, collection, groupbuys, judge, sources
 from .config import Settings
 
 log = logging.getLogger(__name__)
+# Whether each shop still works: the alert, the Runs pages, the phone and the metrics.
+SOURCES = health.Watch(items=("listing", "listings"))
 ENV = Environment(
     loader=FileSystemLoader([Path(__file__).parent / "templates", design.PATH]),
     autoescape=select_autoescape(["html"]),
@@ -216,6 +230,7 @@ def read_buys(
                 results[source] = buys
         except Exception as e:  # pylint: disable=broad-exception-caught
             log.warning("source %s failed: %s", source, type(e).__name__)
+            health.fault(db, run_id, source, e)
             runs.source(db, run_id, source, error=type(e).__name__)
             continue
         partial = isinstance(buys, boards.Cut)
@@ -478,6 +493,10 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
                 log.warning("source %s failed: %s", got.name, type(e).__name__)
                 runs.source(db, run_id, got.name, error=type(e).__name__, seconds=got.seconds)
                 continue
+            # everything the shop shows, new or not: a list that collapses is a broken read
+            health.note(
+                db, run_id, got.name, listed=len(got.items), links=[i.key for i in got.items]
+            )
             runs.source(db, run_id, got.name, count=len(got.items), seconds=got.seconds)
             new += got.items[:sample] if sample else [i for i in got.items if i.key in fresh]
             read[got.name] = [i.key for i in got.items]
@@ -524,7 +543,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         if result != "off":
             result += f", {len(held)} held: no verdict" if held else ""
             result += f", {dropped} dropped: malformed" if dropped else ""
-        runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None)
+        common = s.common if notify_on else None
+        runs.finish(db, run_id, alerts=result, common=common, sources=SOURCES)
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.exception("sweep crashed")
         if notify_on:

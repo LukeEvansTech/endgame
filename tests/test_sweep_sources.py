@@ -195,3 +195,15 @@ def test_keyboard_lists_that_cannot_be_joined_are_failed_and_the_rest_is_mailed(
         "Shop: ok, 2 listings",
         "alexotos: FAILED (ZeroDivisionError)",
     ]
+
+
+def test_every_shop_and_tracker_says_whether_it_works(env):
+    s, db, state = env
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sweep.run(db, s)
+    client = TestClient(create_app(s, db), base_url=BASE)
+    assert "See each source" in client.get("/runs").text
+    assert "KeycapLendar" in client.get("/runs/sources").text
+    shop = client.get("/api/v1/source-health/shop").json()
+    assert (shop["state"], shop["latest"]) == ("ok", len(state["shop"]))
+    assert 'fieldkit_source_state{source="Shop",state="ok"} 1' in client.get("/metrics").text

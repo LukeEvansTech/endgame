@@ -159,6 +159,7 @@ def mount(app: FastAPI, db: DB, s: Settings, delivered: str) -> None:
         ),
         delivered=delivered,
         common=s.common,
+        sources=sweep.SOURCES,
     )
 
     def today() -> dt.date:
