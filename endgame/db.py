@@ -108,6 +108,10 @@ def migrate(c: sqlite3.Connection) -> None:
         "UPDATE buys SET vote_rev = CAST(strftime('%s', 'now') AS INTEGER),"
         " vote = CASE want WHEN 1 THEN 'good' WHEN -1 THEN 'bad' END WHERE vote_rev = 0"
     )
+    # 1 once the model has answered for a listing, even with a 0 and no reason. A liking or a
+    # reason stored without it was an answer; marked here, before a reason below can be emptied.
+    add_column(c, "listings", "ranked", "INTEGER NOT NULL DEFAULT 0")
+    c.execute("UPDATE listings SET ranked = 1 WHERE ranked = 0 AND (liked != 0 OR reason != '')")
     # Reasons stored before judge.to_you checked them.
     for table in ("buys", "listings"):
         for row_id, reason in c.execute(f"SELECT id, reason FROM {table}").fetchall():  # nosec B608
