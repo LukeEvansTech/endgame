@@ -1,6 +1,9 @@
 """The Reports page: each section's figures on a small invented collection, and its empty words.
 ``tests/fixtures/phone/reports.json`` is the phone's exact answer to the same data; every name,
-shop and price here is made up."""
+shop and price here is made up.
+
+``ENDGAME_WRITE_FIXTURES=1 python -m pytest tests/test_reports.py`` writes it again; format it
+with Prettier afterwards."""
 
 import datetime as dt
 import functools
