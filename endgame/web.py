@@ -32,7 +32,7 @@ from fieldkit import (
 )
 from fieldkit.db import DB
 
-from . import collection, groupbuys, phone, sweep
+from . import collection, groupbuys, phone, reports, sweep
 from .config import Settings
 from .db import open_db
 
@@ -48,6 +48,7 @@ TABS = [
     ("orders", "On order", "/orders"),
     ("new", "New", "/new"),
     ("likes", "Likes", "/likes"),
+    ("reports", "Reports", "/reports"),
     ("runs", "Runs", "/runs"),
     ("notifications", "Notifications", "/notifications"),
     ("settings", "Settings", "/settings"),
@@ -424,6 +425,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         except ValueError as e:
             raise HTTPException(400, phone.PHOTO_HELP) from e
         return RedirectResponse(piece_path(request), status_code=303)
+
+    reports.mount(app, tpl, db, s.common.timezone, context=lambda _request: base("reports"))
 
     def runs_context(_request: Request) -> dict:
         return base("runs") | {
