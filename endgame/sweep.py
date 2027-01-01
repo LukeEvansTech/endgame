@@ -15,6 +15,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from fieldkit import (
@@ -55,6 +56,7 @@ Image.MAX_IMAGE_PIXELS = PHOTO_PIXELS
 # once before the first sweep or upload, until fieldkit uses them for both.
 images.PHOTOS = images.DRAWN
 MAX_PICKS, MAX_REST = 20, 40
+REFUSED_DAYS = 7  # before a group buy's image that was no usable photo is downloaded again
 HEARTBEAT = "heartbeat_week"
 SAVED = "Saved. The next sweep ranks new listings against these."
 MAX_NOTES, MAX_NEVER = 4000, 200
@@ -202,6 +204,32 @@ def rank(
     return sorted(picks, key=lambda r: -r["liked"]), rest, asks
 
 
+def buy_photo(db: DB, s: Settings, r: Any, today: str) -> str:
+    """The stored photo of a group buy, downloaded when it is owed one, or ''. A download that
+    fails is tried again by the next sweep. Bytes that are no usable photo are most likely the
+    same tomorrow, so that address rests for ``REFUSED_DAYS``; a new address is tried at once."""
+    if r["photo"] and (s.img_dir / r["photo"]).is_file():
+        return r["photo"]
+    since = (dt.date.fromisoformat(today) - dt.timedelta(days=REFUSED_DAYS)).isoformat()
+    resting = r["image"] == r["refused_image"] and r["refused_on"] > since
+    photo = ""
+    if r["image"] and not resting:
+        try:
+            raw = images.fetch(r["image"], r["url"])
+            try:
+                photo = images.store(raw, s.img_dir)
+            except ValueError:  # not a photo, or too large a one
+                log.warning("photo of group buy %s refused", r["id"])
+                db.run(
+                    "UPDATE buys SET refused_image = ?, refused_on = ? WHERE id = ?",
+                    *(r["image"], today, r["id"]),
+                )
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            log.warning("photo of group buy %s: %s", r["id"], type(e).__name__)
+    db.run("UPDATE buys SET photo = ? WHERE id = ?", photo, r["id"])
+    return photo
+
+
 def read_buys(
     db: DB,
     s: Settings,
@@ -278,12 +306,8 @@ def read_buys(
                     continue
                 if current["vote"] == "bad":
                     continue
-        # Every open buy is owed a photo, whether or not the model has spoken; a failed
-        # download is tried again by the next sweep.
-        photo = r["photo"]
-        if not (photo and (s.img_dir / photo).is_file()):
-            photo = images.download(r["image"], s.img_dir, referer=r["url"])
-            db.run("UPDATE buys SET photo = ? WHERE id = ?", photo, r["id"])
+        # Every open buy is owed a photo, whether or not the model has spoken.
+        photo = buy_photo(db, s, r, today)
         # Turned down, it is never ranked; unjudged otherwise, it waits for a later sweep.
         if r["vote"] == "bad" or r["judged"] or not model.on or asks <= 0:
             continue

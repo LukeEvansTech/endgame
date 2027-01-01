@@ -46,7 +46,8 @@ FEED, PAGE = "shop feed", "page"
 def fetch(url: str, label: str = PAGE) -> bytes:
     """A bounded read of a shop or forum page. Shopify answers 429 by the client's TLS handshake, whatever the pace
     or address: curl and Python are refused, a browser is not. So the handshake is a browser's;
-    the User-Agent still says who is asking. ``read_sizes`` counts its size under ``label``."""
+    the User-Agent still says who is asking. A redirect is followed on the public internet
+    only. ``read_sizes`` counts its size under ``label``."""
     time.sleep(PAUSE)
     # With stream, the client's timeout is for a stalled read, not the whole one: keep a clock.
     late = time.monotonic() + 60
@@ -56,6 +57,7 @@ def fetch(url: str, label: str = PAGE) -> bytes:
         headers={"User-Agent": UA},
         timeout=40,
         stream=True,
+        allow_redirects="safe",  # one to a private or local address is a failed read
     )
     try:
         if got.status_code != 200:
