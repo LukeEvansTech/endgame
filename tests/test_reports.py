@@ -38,15 +38,23 @@ RECORDS = [
     {"id": "K10", "item": "Desk mat", "vendor": "Sample Keys", "date": "2026-03-10"}
     | {"gbp_paid": 20, "state": "check: shipped, no delivery record", "seller_status": "shipped"},
 ]
-BUYS = [  # source, key, launch, first seen, interest, gone
-    ("alexotos", "a1", "2026-02-10", "2026-02-03 08:00:00", 0, 0),
-    ("alexotos", "a2", "", "2026-02-03 08:00:00", 1, 0),  # an interest check is no sale yet
-    ("alexotos", "a3", "", "2026-02-04 08:00:00", 0, 0),  # a sale with no date yet
-    ("KeycapLendar", "k1", "2026-01-15", "2026-01-20 08:00:00", 0, 0),
-    ("KeycapLendar", "k2", "2026-02", "2026-01-20 08:00:00", 0, 0),  # a month and no day
-    # off the list while it looked open: cancelled, or the same sale as another row
-    ("KeycapLendar", "k3", "2026-02-20", "2026-01-21 08:00:00", 0, 1),
-    ("KeycapLendar", "k4", "Q2 2026", "2026-01-21 08:00:00", 0, 0),  # a quarter has no month
+UP = "2026-03-17 08:00:00"  # still on the list at the last sweep
+BUYS = [  # source, key, name, launch, first seen, last seen, interest, gone
+    ("alexotos", "a1", "Example Board", "2026-02-10", "2026-02-03 08:00:00", UP, 0, 0),
+    # the same sale as another shop listed it, joined since: one launch, not two
+    ("alexotos", "a4", "Example Board keyboard kit", "2026-02-10", "2026-02-04 08:00:00")
+    + ("2026-02-12 08:00:00", 0, 1),
+    ("alexotos", "a2", "Example IC", "", "2026-02-03 08:00:00", UP, 1, 0),  # no sale yet
+    ("alexotos", "a3", "Example Undated", "", "2026-02-04 08:00:00", UP, 0, 0),
+    ("KeycapLendar", "k1", "GMK Example", "2026-01-15", "2026-01-20 08:00:00", UP, 0, 0),
+    ("KeycapLendar", "k2", "GMK Sample", "2026-02", "2026-01-20 08:00:00", UP, 0, 0),
+    # off the list after its launch, as a buy with no closing date is when it ends: it launched
+    ("KeycapLendar", "k3", "GMK Ended", "2026-02-20", "2026-01-21 08:00:00")
+    + ("2026-02-25 08:00:00", 0, 1),
+    # off the list before its launch month: cancelled or put back, and no launch
+    ("KeycapLendar", "k5", "GMK Withdrawn", "2026-04-10", "2026-01-21 08:00:00")
+    + ("2026-02-25 08:00:00", 0, 1),
+    ("KeycapLendar", "k4", "GMK Quarter", "Q2 2026", "2026-01-21 08:00:00", UP, 0, 0),
 ]
 BASELINED = [("Sample Keys", "2026-02-24 09:05:00"), ("Example Caps", "2026-03-05 09:05:00")]
 LISTINGS = [  # shop, key, first seen, judged, dropped
@@ -87,11 +95,11 @@ def seeded(blank):
     _, db = blank
     collection.replace(db, RECORDS)
     assert collection.set_state(db, "K9", collection.LOST, collection.version(0, "received"))
-    for source, key, launch, first, interest, gone in BUYS:
+    for source, key, name, launch, first, last, interest, gone in BUYS:
         db.run(
             "INSERT INTO buys (source, key, name, launch, first_seen, last_seen, interest, gone)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            *(source, key, f"Example {key}", launch, first, first, interest, gone),
+            *(source, key, name, launch, first, last, interest, gone),
         )
     for shop, at in BASELINED:
         db.run("INSERT INTO seen_sources (source, baselined) VALUES (?, ?)", shop, at)
@@ -106,13 +114,13 @@ def seeded(blank):
     return blank
 
 
-def built(db):
+def built(db, now=NOW):
     with db.tx() as con:
-        return reports.build(con, now=NOW)
+        return reports.build(con, now=now)
 
 
-def section(db, title):
-    return next(s for s in built(db) if s["title"] == title)
+def section(db, title, now=NOW):
+    return next(s for s in built(db, now) if s["title"] == title)
 
 
 def drawn(one):
@@ -132,7 +140,7 @@ def test_the_tiles_say_what_each_sum_stands_on(seeded):
         {
             "label": "On order for a year or more",
             "value": "£600",
-            "note": "1 piece, 1 estimated",
+            "note": "1 piece, 1 estimated, 1 more undated",
             "tone": "warn",
         },
         {"label": "In cancelled orders", "value": "£300", "note": "2 pieces, 1 with no price"},
@@ -155,11 +163,15 @@ def test_a_tile_with_no_piece_says_none(blank):
 def test_a_sum_of_no_price_at_all_is_unknown_and_not_nothing(blank):
     _, db = blank
     collection.replace(db, [RECORDS[3]])
-    assert section(db, "Money outstanding")["items"][0] == {
-        "label": "On order",
-        "value": "unknown",
-        "note": "1 piece, 1 with no price",
-    }
+    assert section(db, "Money outstanding")["items"][:2] == [
+        {"label": "On order", "value": "unknown", "note": "1 piece, 1 with no price"},
+        # with no date bought it may be a year old or a day: the tile says it cannot tell
+        {
+            "label": "On order for a year or more",
+            "value": "none",
+            "note": "no pieces, 1 more undated",
+        },
+    ]
 
 
 def test_a_year_on_order_starts_on_the_anniversary(blank):
@@ -242,13 +254,13 @@ def test_group_buys_are_counted_by_launch_month_and_kind(seeded):
     assert [(r["label"], r["value"]) for r in one["rows"]] == [
         ("Jan 2026 keycaps", 1),
         ("Feb 2026 keyboards", 1),
-        ("Feb 2026 keycaps", 1),
+        ("Feb 2026 keycaps", 2),  # with the one that left the list once it had launched
     ]
     assert one["note"] == (
-        "Covers 3 of 5 group buys tracked, by launch month: 2 have only a quarter or no date yet."
+        "Covers 4 of 6 group buys tracked, by launch month: 2 have only a quarter or no date yet."
         " Tracking covers keyboards since Tue 3 Feb 2026 and keycaps since Tue 20 Jan 2026, so"
         " earlier months show only what was still listed then. Interest checks are left out, and"
-        " so is a buy that left the list before it closed."
+        " so is a buy that left the list before its launch month."
     )
 
 
@@ -268,12 +280,18 @@ def test_a_week_no_sweep_read_a_shop_in_is_not_a_quiet_week(blank):
     db.run("INSERT INTO seen_sources (source, baselined) VALUES (?, ?)", *BASELINED[0])
     sweep(db, "2026-02-10 09:00:00")  # a sample before the first baseline starts no count
     sweep(db, "2026-03-03 09:00:00", shop=0, tracker=12)  # it ran, and read no shop
-    sweep(db, "2026-03-10 09:00:00")
-    one = section(db, "New listings each week")
+    sweep(db, "2026-03-15 23:59:00")  # it began on Sunday and stored what it read on Monday
+    db.run(
+        "INSERT INTO listings (source, key, name, url, first_seen, last_seen) VALUES"
+        " ('Sample Keys', 'n', 'Example', 'https://shop.example/', ?, ?)",
+        *["2026-03-16 00:01:00"] * 2,
+    )
+    one = section(db, "New listings each week", now=NOW + dt.timedelta(days=7))
     # the week after the first read is a whole week, with or without a new listing in it
     assert [(p["at"], p["value"]) for p in one["panels"][0]["points"]] == [
         ("2026-03-02", 0.0),
         ("2026-03-09", 0.0),
+        ("2026-03-16", 1.0),  # a week with a listing in it was watched
     ]
     assert one["note"].endswith(" No sweep read a shop in 1 of these weeks, so it shows none.")
 

@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from fieldkit import pages
 from fieldkit import reports as fk
 
-from . import collection, groupbuys
+from . import boards, collection, groupbuys
 from .db import DB
 
 OLDEST = 10  # the rows of the oldest orders table: the On order page lists every one
@@ -80,26 +80,31 @@ def outstanding(
         return [p for p in every if p["state"].lower().startswith(word)]
 
     long_ago = [p for p in waiting if p["day"] and months(p["day"], today) >= 12]
+    undated = sum(1 for p in waiting if not p["day"])
+    # a piece with no date bought may be older still: the tile says how many it cannot place
+    unplaced = f"{undated} more undated" if undated else ""
     tiles = [
-        ("On order", waiting, ""),
-        ("On order for a year or more", long_ago, "warn"),
-        ("In cancelled orders", starting("cancel"), ""),
-        ("In refunded orders", starting("refund"), ""),
-        ("At risk in lost orders", starting("lost"), "bad"),
+        ("On order", waiting, "", ""),
+        ("On order for a year or more", long_ago, "warn", unplaced),
+        ("In cancelled orders", starting("cancel"), "", ""),
+        ("In refunded orders", starting("refund"), "", ""),
+        ("At risk in lost orders", starting("lost"), "bad", ""),
     ]
-    if not any(some for _, some, _ in tiles):
+    if not any(some for _, some, _, _ in tiles):
         tiles = []
 
     def summed(some: list[dict[str, Any]]) -> str:
         """£0 is a price of nothing on record; with no price at all the sum is not known."""
         return pounds(paid(some)) if any(p["paid"] is not None for p in some) else "unknown"
 
+    def tile(label: str, some: list[dict[str, Any]], tone: str, more: str) -> tuple[Any, ...]:
+        if not some:
+            return label, None, ", ".join(filter(None, ["no pieces", more]))
+        return label, summed(some), ", ".join(filter(None, [covered(some), more])), tone
+
     return fk.stats(
         "Money outstanding",
-        [
-            (label, summed(some), covered(some), tone) if some else (label, None, "no pieces")
-            for label, some, tone in tiles
-        ],
+        [tile(*one) for one in tiles],
         note="The price paid for each piece, as recorded. No refund amount is stored: a cancelled"
         " or refunded figure is what those orders cost, not what came back, and a lost order's"
         " is money at risk.",
@@ -196,33 +201,41 @@ def oldest(waiting: list[dict[str, Any]], today: dt.date) -> dict[str, Any]:
 
 def launches(con: sqlite3.Connection, tz: str) -> dict[str, Any]:
     """Group buys by the month they launch, keyboards and keycaps apart. An interest check is
-    no sale yet, and a launch given as a quarter ("Q1 2027") or not at all has no month. A buy
-    marked gone left the list while it still looked open: cancelled, or joined to another
-    row that is the same sale, so it is not one more launch."""
+    no sale yet, and a launch given as a quarter ("Q1 2027") or not at all has no month.
+
+    A buy marked gone left the list while it still looked open. One whose launch month had
+    come by then launched all the same: a buy with no closing date ends this way. One still
+    to launch was cancelled or put back, and is not counted. Two keyboard rows of one name
+    are one sale that two shops listed, so the second is not one more launch."""
     counts: dict[tuple[dt.date, str], int] = {}
     began: dict[str, str] = {}
+    boards_counted: set[str] = set()
     sales = 0
     for row in con.execute(
-        "SELECT source = ? keyboard, launch, interest OR gone skip, first_seen FROM buys"
-        " ORDER BY first_seen",
+        "SELECT source = ? keyboard, name, launch, interest, gone, first_seen, last_seen FROM buys"
+        " ORDER BY gone, first_seen",  # the row still listed is the one that stands for a sale
         (groupbuys.KEYBOARDS,),
     ):
         kind = "keyboards" if row["keyboard"] else "keycaps"
-        began.setdefault(kind, pages.day(row["first_seen"], tz))
-        if row["skip"]:
-            continue
-        sales += 1
+        began[kind] = min(began.get(kind, row["first_seen"]), row["first_seen"])
         month = day(row["launch"][:7] + "-01")
+        early = row["gone"] and not (month and row["launch"][:7] <= row["last_seen"][:7])
+        same = boards.identity(row["name"]) or row["name"]
+        if row["interest"] or early or (row["keyboard"] and same in boards_counted):
+            continue
+        boards_counted.add(same)
+        sales += 1
         if month:
             counts[month, kind] = counts.get((month, kind), 0) + 1
     dated = sum(counts.values())
     note = f"Covers {dated:,} of {pages.count(sales, 'group buy')} tracked, by launch month"
     if dated < sales:
         note += f": {sales - dated} have only a quarter or no date yet"
-    since = " and ".join(f"{kind} since {said}" for kind, said in sorted(began.items()))
+    since = " and ".join(f"{kind} since {pages.day(at, tz)}" for kind, at in sorted(began.items()))
     note += (
         f". Tracking covers {since}, so earlier months show only what was still listed then."
-        " Interest checks are left out, and so is a buy that left the list before it closed."
+        " Interest checks are left out, and so is a buy that left the list before its launch"
+        " month."
     )
     return fk.bars(
         "Group buys by month",
@@ -263,7 +276,8 @@ def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str
     )
     sweeps = fk.weekly("", first + [r["started"] for r in read], tz=tz, now=now)
     watched = {p["at"] for panel in sweeps["panels"] for p in panel["points"] if p["value"]}
-    unread = sum(1 for panel in one["panels"] for p in panel["points"] if p["at"] not in watched)
+    points = [p for panel in one["panels"] for p in panel["points"]]
+    unread = sum(1 for p in points if not p["value"] and p["at"] not in watched)
     if unread:
         shows = "it shows" if unread == 1 else "they show"
         one["note"] += f" No sweep read a shop in {unread} of these weeks, so {shows} none."
