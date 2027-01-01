@@ -13,7 +13,7 @@
           "note": "4 pieces, 1 with no price, 2 estimated"
         },
         {
-          "label": "On order for a year or more",
+          "label": "Waiting a year or more",
           "value": "£600",
           "note": "1 piece, 1 estimated, 1 more undated",
           "tone": "warn"
@@ -116,32 +116,6 @@
         ["Board Two", "10 Jan 2025, 1 year ago", "Example Works", "ordered"],
         ["GMK Made Up", "20 Dec 2025, 2 months ago", "Example Caps", "paid"],
         ["Desk mat", "10 Mar 2026, 8 days ago", "Sample Keys", "shipped"]
-      ]
-    },
-    {
-      "kind": "bars",
-      "title": "Group buys by month",
-      "note": "Covers 4 of 6 group buys tracked, by launch month: 2 have only a quarter or no date yet. Tracking covers keyboards since Tue 3 Feb 2026 and keycaps since Tue 20 Jan 2026, so earlier months show only what was still listed then. Interest checks are left out, and so is a buy that left the list before its launch month.",
-      "empty": "No group buy with a launch month yet.",
-      "rows": [
-        {
-          "label": "Jan 2026 keycaps",
-          "value": 1,
-          "text": "1",
-          "share": 0.5
-        },
-        {
-          "label": "Feb 2026 keyboards",
-          "value": 1,
-          "text": "1",
-          "share": 0.5
-        },
-        {
-          "label": "Feb 2026 keycaps",
-          "value": 2,
-          "text": "2",
-          "share": 1.0
-        }
       ]
     },
     {

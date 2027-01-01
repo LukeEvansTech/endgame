@@ -27,8 +27,8 @@ My keyboards, keycap sets, switches and parts, and a daily watch for new release
   alert too, until it works again. Every shop's last read is on the Runs page.
 - **Likes**: notes for the judge in my own words, and words that hide a listing.
 - **Reports**: what is paid for and not on the shelf, spend by kind and by year, the orders
-  bought longest ago, group buys by launch month and new listings each week. Every figure says
-  what it covers, and `/api/v1/reports` answers the same ones for the phone app.
+  bought longest ago and new listings each week. Every figure says what it covers, and
+  `/api/v1/reports` answers the same ones for the phone app.
 
 Every shop is read from its Shopify product feed (`endgame/sources.py`). Without
 `ENDGAME_LLM_URL` new listings are still mailed, unranked.

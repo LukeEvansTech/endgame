@@ -38,24 +38,6 @@ RECORDS = [
     {"id": "K10", "item": "Desk mat", "vendor": "Sample Keys", "date": "2026-03-10"}
     | {"gbp_paid": 20, "state": "check: shipped, no delivery record", "seller_status": "shipped"},
 ]
-UP = "2026-03-17 08:00:00"  # still on the list at the last sweep
-BUYS = [  # source, key, name, launch, first seen, last seen, interest, gone
-    ("alexotos", "a1", "Example Board", "2026-02-10", "2026-02-03 08:00:00", UP, 0, 0),
-    # the same sale as another shop listed it, joined since: one launch, not two
-    ("alexotos", "a4", "Example Board keyboard kit", "2026-02-10", "2026-02-04 08:00:00")
-    + ("2026-02-12 08:00:00", 0, 1),
-    ("alexotos", "a2", "Example IC", "", "2026-02-03 08:00:00", UP, 1, 0),  # no sale yet
-    ("alexotos", "a3", "Example Undated", "", "2026-02-04 08:00:00", UP, 0, 0),
-    ("KeycapLendar", "k1", "GMK Example", "2026-01-15", "2026-01-20 08:00:00", UP, 0, 0),
-    ("KeycapLendar", "k2", "GMK Sample", "2026-02", "2026-01-20 08:00:00", UP, 0, 0),
-    # off the list after its launch, as a buy with no closing date is when it ends: it launched
-    ("KeycapLendar", "k3", "GMK Ended", "2026-02-20", "2026-01-21 08:00:00")
-    + ("2026-02-25 08:00:00", 0, 1),
-    # off the list before its launch month: cancelled or put back, and no launch
-    ("KeycapLendar", "k5", "GMK Withdrawn", "2026-04-10", "2026-01-21 08:00:00")
-    + ("2026-02-25 08:00:00", 0, 1),
-    ("KeycapLendar", "k4", "GMK Quarter", "Q2 2026", "2026-01-21 08:00:00", UP, 0, 0),
-]
 BASELINED = [("Sample Keys", "2026-02-24 09:05:00"), ("Example Caps", "2026-03-05 09:05:00")]
 LISTINGS = [  # shop, key, first seen, judged, dropped
     ("Sample Keys", "base", "2026-02-24 09:00:00", None, 0),  # the first read: a part week
@@ -95,12 +77,6 @@ def seeded(blank):
     _, db = blank
     collection.replace(db, RECORDS)
     assert collection.set_state(db, "K9", collection.LOST, collection.version(0, "received"))
-    for source, key, name, launch, first, last, interest, gone in BUYS:
-        db.run(
-            "INSERT INTO buys (source, key, name, launch, first_seen, last_seen, interest, gone)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            *(source, key, name, launch, first, last, interest, gone),
-        )
     for shop, at in BASELINED:
         db.run("INSERT INTO seen_sources (source, baselined) VALUES (?, ?)", shop, at)
     for shop, key, first, judged, dropped in LISTINGS:
@@ -138,7 +114,7 @@ def test_the_tiles_say_what_each_sum_stands_on(seeded):
             "note": "4 pieces, 1 with no price, 2 estimated",
         },
         {
-            "label": "On order for a year or more",
+            "label": "Waiting a year or more",
             "value": "£600",
             "note": "1 piece, 1 estimated, 1 more undated",
             "tone": "warn",
@@ -167,7 +143,7 @@ def test_a_sum_of_no_price_at_all_is_unknown_and_not_nothing(blank):
         {"label": "On order", "value": "unknown", "note": "1 piece, 1 with no price"},
         # with no date bought it may be a year old or a day: the tile says it cannot tell
         {
-            "label": "On order for a year or more",
+            "label": "Waiting a year or more",
             "value": "none",
             "note": "no pieces, 1 more undated",
         },
@@ -185,7 +161,7 @@ def test_a_year_on_order_starts_on_the_anniversary(blank):
         ],
     )
     assert section(db, "Money outstanding")["items"][1] == {
-        "label": "On order for a year or more",
+        "label": "Waiting a year or more",
         "value": "£18",
         "note": "1 piece",
         "tone": "warn",
@@ -249,21 +225,6 @@ def test_the_table_stops_at_the_ten_oldest(blank):
     assert one["note"].startswith("The 10 bought longest ago of 12 pieces on order.")
 
 
-def test_group_buys_are_counted_by_launch_month_and_kind(seeded):
-    one = section(seeded[1], "Group buys by month")
-    assert [(r["label"], r["value"]) for r in one["rows"]] == [
-        ("Jan 2026 keycaps", 1),
-        ("Feb 2026 keyboards", 1),
-        ("Feb 2026 keycaps", 2),  # with the one that left the list once it had launched
-    ]
-    assert one["note"] == (
-        "Covers 4 of 6 group buys tracked, by launch month: 2 have only a quarter or no date yet."
-        " Tracking covers keyboards since Tue 3 Feb 2026 and keycaps since Tue 20 Jan 2026, so"
-        " earlier months show only what was still listed then. Interest checks are left out, and"
-        " so is a buy that left the list before its launch month."
-    )
-
-
 def test_new_listings_are_counted_in_whole_weeks_without_a_first_read(seeded):
     one = section(seeded[1], "New listings each week")
     (panel,) = one["panels"]
@@ -293,7 +254,9 @@ def test_a_week_no_sweep_read_a_shop_in_is_not_a_quiet_week(blank):
         ("2026-03-09", 0.0),
         ("2026-03-16", 1.0),  # a week with a listing in it was watched
     ]
-    assert one["note"].endswith(" No sweep read a shop in 1 of these weeks, so it shows none.")
+    assert one["panels"][0]["sentence"] == (
+        "No sweep read a shop in 1 of these weeks, so it shows none and the weeks are not compared."
+    )
 
 
 def test_a_date_that_is_not_one_is_no_date(blank):
@@ -305,13 +268,8 @@ def test_a_date_that_is_not_one_is_no_date(blank):
             | {"state": "chase: not shipped"}
         ],
     )
-    db.run(
-        "INSERT INTO buys (source, key, name, launch, first_seen, last_seen)"
-        " VALUES ('alexotos', 'a', 'Example', '2026-13', ?, ?)",
-        *["2026-02-03 08:00:00"] * 2,
-    )
     sections = built(db)
-    assert [drawn(one) for one in sections[2:]] == [[]] * 4
+    assert [drawn(one) for one in sections[2:]] == [[]] * 3
     assert sections[3]["empty"] == "Nothing on order has a date bought."
     assert sections[1]["rows"][0]["text"] == "£10 · 1 piece"
 
@@ -319,7 +277,7 @@ def test_a_date_that_is_not_one_is_no_date(blank):
 def test_an_empty_database_says_so_in_every_section(blank):
     s, db = blank
     sections = built(db)
-    assert [drawn(one) for one in sections] == [[]] * 6
+    assert [drawn(one) for one in sections] == [[]] * 5
     page = TestClient(create_app(s, db)).get("/reports")
     assert page.status_code == 200
     for one in sections:

@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from fieldkit import pages
 from fieldkit import reports as fk
 
-from . import boards, collection, groupbuys
+from . import collection
 from .db import DB
 
 OLDEST = 10  # the rows of the oldest orders table: the On order page lists every one
@@ -85,7 +85,7 @@ def outstanding(
     unplaced = f"{undated} more undated" if undated else ""
     tiles = [
         ("On order", waiting, "", ""),
-        ("On order for a year or more", long_ago, "warn", unplaced),
+        ("Waiting a year or more", long_ago, "warn", unplaced),
         ("In cancelled orders", starting("cancel"), "", ""),
         ("In refunded orders", starting("refund"), "", ""),
         ("At risk in lost orders", starting("lost"), "bad", ""),
@@ -199,52 +199,6 @@ def oldest(waiting: list[dict[str, Any]], today: dt.date) -> dict[str, Any]:
     )
 
 
-def launches(con: sqlite3.Connection, tz: str) -> dict[str, Any]:
-    """Group buys by the month they launch, keyboards and keycaps apart. An interest check is
-    no sale yet, and a launch given as a quarter ("Q1 2027") or not at all has no month.
-
-    A buy marked gone left the list while it still looked open. One whose launch month had
-    come by then launched all the same: a buy with no closing date ends this way. One still
-    to launch was cancelled or put back, and is not counted. Two keyboard rows of one name
-    are one sale that two shops listed, so the second is not one more launch."""
-    counts: dict[tuple[dt.date, str], int] = {}
-    began: dict[str, str] = {}
-    boards_counted: set[str] = set()
-    sales = 0
-    for row in con.execute(
-        "SELECT source = ? keyboard, name, launch, interest, gone, first_seen, last_seen FROM buys"
-        " ORDER BY gone, first_seen",  # the row still listed is the one that stands for a sale
-        (groupbuys.KEYBOARDS,),
-    ):
-        kind = "keyboards" if row["keyboard"] else "keycaps"
-        began[kind] = min(began.get(kind, row["first_seen"]), row["first_seen"])
-        month = day(row["launch"][:7] + "-01")
-        early = row["gone"] and not (month and row["launch"][:7] <= row["last_seen"][:7])
-        same = boards.identity(row["name"]) or row["name"]
-        if row["interest"] or early or (row["keyboard"] and same in boards_counted):
-            continue
-        boards_counted.add(same)
-        sales += 1
-        if month:
-            counts[month, kind] = counts.get((month, kind), 0) + 1
-    dated = sum(counts.values())
-    note = f"Covers {dated:,} of {pages.count(sales, 'group buy')} tracked, by launch month"
-    if dated < sales:
-        note += f": {sales - dated} have only a quarter or no date yet"
-    since = " and ".join(f"{kind} since {pages.day(at, tz)}" for kind, at in sorted(began.items()))
-    note += (
-        f". Tracking covers {since}, so earlier months show only what was still listed then."
-        " Interest checks are left out, and so is a buy that left the list before its launch"
-        " month."
-    )
-    return fk.bars(
-        "Group buys by month",
-        [(f"{month:%b %Y} {kind}", n) for (month, kind), n in sorted(counts.items())],
-        note=note if dated else "",
-        empty="No group buy with a launch month yet.",
-    )
-
-
 def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]:
     """Listings the shops added in each whole week. One stored before its shop's first read
     was marked seen is the baseline's, whatever has judged it since, and one a Never word hides
@@ -276,11 +230,15 @@ def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str
     )
     sweeps = fk.weekly("", first + [r["started"] for r in read], tz=tz, now=now)
     watched = {p["at"] for panel in sweeps["panels"] for p in panel["points"] if p["value"]}
-    points = [p for panel in one["panels"] for p in panel["points"]]
-    unread = sum(1 for p in points if not p["value"] and p["at"] not in watched)
-    if unread:
-        shows = "it shows" if unread == 1 else "they show"
-        one["note"] += f" No sweep read a shop in {unread} of these weeks, so {shows} none."
+    for panel in one["panels"]:
+        unread = sum(1 for p in panel["points"] if not p["value"] and p["at"] not in watched)
+        if unread:
+            # weekly's sentence compares the weeks as counted: not one to make across a gap
+            shows = "it shows" if unread == 1 else "they show"
+            panel["sentence"] = (
+                f"No sweep read a shop in {unread} of these weeks, so {shows} none and the"
+                " weeks are not compared."
+            )
     return one
 
 
@@ -300,7 +258,6 @@ def build(
         by_kind(priced, len(kept)),
         by_year(priced, len(kept), today),
         oldest(waiting, today),
-        launches(con, tz),
         new_listings(con, tz, now),
     ]
 
