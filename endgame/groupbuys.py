@@ -472,6 +472,18 @@ def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], l
     return new, closing
 
 
+def first_seen_in(
+    db: DB, today: dt.date, regions: tuple[str, ...], since: str, until: str
+) -> list[dict]:
+    """The buys first listed between two ledger times, open or coming, as Today shows them. As in
+    the mail, never a baseline's, an interest check or one he turned down."""
+    return [
+        b
+        for b in find(db, today, regions) + find(db, today, regions, "coming")
+        if since <= b["first_seen"] <= until and b["announced"] != "baseline" and b["vote"] != "bad"
+    ]
+
+
 def nudges(db: DB, today: dt.date, regions: tuple[str, ...]) -> list[dict]:
     """Favourites still owed a phone alert at this stage."""
     return _reminders(db, today, regions, "nudged")

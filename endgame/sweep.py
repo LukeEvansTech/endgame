@@ -530,7 +530,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         else:
             result = "nothing read"
         if result in ("sent", people.NOBODY):
-            stamp = runs.now()  # one for the whole mail: Today shows the newest stamp's listings
+            stamp = runs.now()  # one for the whole mail
             ids = [(stamp, r["id"]) for r in picks + rest]
             with db.tx() as c:
                 c.executemany("UPDATE listings SET mailed = ? WHERE id = ?", ids)
