@@ -13,7 +13,7 @@
           "note": "4 pieces, 1 with no price, 2 estimated"
         },
         {
-          "label": "Ordered over a year ago",
+          "label": "On order for a year or more",
           "value": "£600",
           "note": "1 piece, 1 estimated",
           "tone": "warn"
@@ -121,7 +121,7 @@
     {
       "kind": "bars",
       "title": "Group buys by month",
-      "note": "Covers 4 of 6 group buys tracked, by launch month: 2 have only a quarter or no date yet. Tracking covers keyboards since 3 Feb 2026 and keycaps since 20 Jan 2026, so earlier months show only what was still listed then. Interest checks are left out.",
+      "note": "Covers 4 of 6 group buys tracked, by launch month: 2 have only a quarter or no date yet. Tracking covers keyboards since Tue 3 Feb 2026 and keycaps since Tue 20 Jan 2026, so earlier months show only what was still listed then. Interest checks are left out.",
       "empty": "No group buy with a launch month yet.",
       "rows": [
         {

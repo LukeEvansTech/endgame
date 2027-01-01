@@ -37,6 +37,11 @@ def dmy(date: dt.date) -> str:
     return f"{date.day} {date:%b %Y}"
 
 
+def months(since: dt.date, today: dt.date) -> int:
+    """Whole months from one day to another: twelve on the anniversary, not the day before."""
+    return (today.year - since.year) * 12 + today.month - since.month - (today.day < since.day)
+
+
 def pieces(con: sqlite3.Connection) -> list[dict[str, Any]]:
     """Every piece with the state the phone last gave it, else the dataset's, and the day it
     was bought."""
@@ -73,20 +78,25 @@ def outstanding(
     def starting(word: str) -> list[dict[str, Any]]:
         return [p for p in every if p["state"].lower().startswith(word)]
 
-    long_ago = [p for p in waiting if p["day"] and (today - p["day"]).days > 365]
+    long_ago = [p for p in waiting if p["day"] and months(p["day"], today) >= 12]
     tiles = [
         ("On order", waiting, ""),
-        ("Ordered over a year ago", long_ago, "warn"),
+        ("On order for a year or more", long_ago, "warn"),
         ("In cancelled orders", starting("cancel"), ""),
         ("In refunded orders", starting("refund"), ""),
         ("At risk in lost orders", starting("lost"), "bad"),
     ]
     if not any(some for _, some, _ in tiles):
         tiles = []
+
+    def summed(some: list[dict[str, Any]]) -> str:
+        """£0 is a price of nothing on record; with no price at all the sum is not known."""
+        return pounds(paid(some)) if any(p["paid"] is not None for p in some) else "unknown"
+
     return fk.stats(
         "Money outstanding",
         [
-            (label, pounds(paid(some)), covered(some), tone) if some else (label, None, "no pieces")
+            (label, summed(some), covered(some), tone) if some else (label, None, "no pieces")
             for label, some, tone in tiles
         ],
         note="The price paid for each piece, as recorded. No refund amount is stored: a cancelled"
@@ -146,11 +156,11 @@ def by_year(priced: list[dict[str, Any]], of: int, today: dt.date) -> dict[str, 
 
 def age(since: dt.date, today: dt.date) -> str:
     """How long ago, in the largest whole unit: "6 years", "8 months", "12 days"."""
-    months = (today.year - since.year) * 12 + today.month - since.month - (today.day < since.day)
-    if months >= 12:
-        return pages.count(months // 12, "year")
-    if months >= 1:
-        return pages.count(months, "month")
+    whole = months(since, today)
+    if whole >= 12:
+        return pages.count(whole // 12, "year")
+    if whole >= 1:
+        return pages.count(whole, "month")
     return pages.count(max((today - since).days, 0), "day")
 
 
@@ -182,18 +192,18 @@ def oldest(waiting: list[dict[str, Any]], today: dt.date) -> dict[str, Any]:
     )
 
 
-def launches(con: sqlite3.Connection) -> dict[str, Any]:
+def launches(con: sqlite3.Connection, tz: str) -> dict[str, Any]:
     """Group buys by the month they launch, keyboards and keycaps apart. An interest check is
     no sale yet, and a launch given as a quarter ("Q1 2027") or not at all has no month."""
     counts: dict[tuple[dt.date, str], int] = {}
-    began: dict[str, dt.date | None] = {}
+    began: dict[str, str] = {}
     sales = 0
     for row in con.execute(
         "SELECT source = ? keyboard, launch, interest, first_seen FROM buys ORDER BY first_seen",
         (groupbuys.KEYBOARDS,),
     ):
         kind = "keyboards" if row["keyboard"] else "keycaps"
-        began.setdefault(kind, day(row["first_seen"]))
+        began.setdefault(kind, pages.day(row["first_seen"], tz))
         if row["interest"]:
             continue
         sales += 1
@@ -204,7 +214,7 @@ def launches(con: sqlite3.Connection) -> dict[str, Any]:
     note = f"Covers {dated:,} of {pages.count(sales, 'group buy')} tracked, by launch month"
     if dated < sales:
         note += f": {sales - dated} have only a quarter or no date yet"
-    since = " and ".join(f"{kind} since {dmy(d)}" for kind, d in sorted(began.items()) if d)
+    since = " and ".join(f"{kind} since {said}" for kind, said in sorted(began.items()))
     note += (
         f". Tracking covers {since}, so earlier months show only what was still listed then."
         " Interest checks are left out."
@@ -218,20 +228,20 @@ def launches(con: sqlite3.Connection) -> dict[str, Any]:
 
 
 def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]:
-    """Listings the shops added in each whole week. A baseline's is never judged, so it is not
-    one; neither is one a Never word hides, which the New page does not show."""
-    first = con.execute("SELECT MIN(first_seen) t FROM listings").fetchone()["t"]
-    stamps = [
-        r["first_seen"]
-        for r in con.execute(
-            "SELECT first_seen FROM listings WHERE judged IS NOT NULL AND dropped = 0"
-        )
-    ]
-    return fk.weekly(
+    """Listings the shops added in each whole week. One stored before its shop's first read
+    was marked seen is the baseline's, whatever has judged it since, and one a Never word hides
+    is not on the New page, so neither is counted."""
+    # The first baseline says when the count began. weekly leaves that week out as a part
+    # week, so the stamp is never a point, and the first whole week is not lost.
+    began = con.execute("SELECT MIN(baselined) t FROM seen_sources").fetchone()["t"]
+    first = [began] if began else []
+    added = con.execute(
+        "SELECT l.first_seen FROM listings l JOIN seen_sources b ON b.source = l.source"
+        " WHERE l.first_seen > b.baselined AND l.dropped = 0"
+    )
+    one = fk.weekly(
         "New listings each week",
-        # The first read of all says when the count began. weekly leaves that week out as a
-        # part week, so the stamp is never a point, and the first whole week is not lost.
-        ([first] if first else []) + stamps,
+        first + [r["first_seen"] for r in added],
         noun="listing",
         tz=tz,
         now=now,
@@ -239,6 +249,15 @@ def new_listings(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str
         " had when it was first read is left out, and so are listings a Never word hides.",
         empty="No whole week of watching the shops yet.",
     )
+    # The same weeks, counted over the sweeps that read a listing: a week with none was not
+    # watched, and its nought is no quiet week.
+    read = con.execute("SELECT started FROM runs WHERE listings > 0")
+    sweeps = fk.weekly("", first + [r["started"] for r in read], tz=tz, now=now)
+    unread = sum(1 for panel in sweeps["panels"] for p in panel["points"] if not p["value"])
+    if unread:
+        shows = "it shows" if unread == 1 else "they show"
+        one["note"] += f" No sweep read a shop in {unread} of these weeks, so {shows} none."
+    return one
 
 
 def build(
@@ -257,7 +276,7 @@ def build(
         by_kind(priced, len(kept)),
         by_year(priced, len(kept), today),
         oldest(waiting, today),
-        launches(con),
+        launches(con, tz),
         new_listings(con, tz, now),
     ]
 

@@ -47,16 +47,25 @@ BUYS = [  # source, key, launch, first seen, interest, gone
     ("KeycapLendar", "k3", "2026-02-20", "2026-01-21 08:00:00", 0, 1),  # off the list since
     ("KeycapLendar", "k4", "Q2 2026", "2026-01-21 08:00:00", 0, 0),  # a quarter has no month
 ]
-LISTINGS = [  # key, first seen, judged, dropped
-    ("base1", "2026-02-24 09:00:00", None, 0),  # the first read: its week is a part week
-    ("base2", "2026-02-24 09:00:00", None, 0),
-    ("late", "2026-03-05 09:00:00", None, 0),  # the first read of a shop added later
-    ("n1", "2026-03-03 09:00:00", "2026-03-03 09:01:00", 0),
-    ("n2", "2026-03-03 09:00:00", "2026-03-03 09:01:00", 0),
-    ("never", "2026-03-04 09:00:00", "2026-03-04 09:01:00", 1),  # hidden by a Never word
-    ("n3", "2026-03-10 09:00:00", "2026-03-10 09:01:00", 0),
-    ("n4", "2026-03-17 09:00:00", "2026-03-17 09:01:00", 0),  # the week in progress
+BASELINED = [("Sample Keys", "2026-02-24 09:05:00"), ("Example Caps", "2026-03-05 09:05:00")]
+LISTINGS = [  # shop, key, first seen, judged, dropped
+    ("Sample Keys", "base", "2026-02-24 09:00:00", None, 0),  # the first read: a part week
+    # a baseline's listing that a sample sweep judged later is a baseline's all the same
+    ("Sample Keys", "sampled", "2026-02-24 09:00:00", "2026-03-01 10:00:00", 0),
+    ("Example Caps", "late", "2026-03-05 09:00:00", None, 0),  # a shop added later: its first read
+    ("Sample Keys", "n1", "2026-03-03 09:00:00", "2026-03-03 09:01:00", 0),
+    ("Sample Keys", "n2", "2026-03-03 09:00:00", None, 0),  # new, and not judged yet
+    ("Sample Keys", "never", "2026-03-04 09:00:00", "2026-03-04 09:01:00", 1),  # a Never word
+    ("Example Caps", "n3", "2026-03-10 09:00:00", "2026-03-10 09:01:00", 0),
+    ("Sample Keys", "n4", "2026-03-17 09:00:00", "2026-03-17 09:01:00", 0),  # the week in progress
 ]
+SWEEPS = ["2026-02-24 09:00:00", "2026-03-03 09:00:00", "2026-03-10 09:00:00"]
+
+
+def sweep(db, started, listings=40):
+    db.run(
+        "INSERT INTO runs (started, status, listings) VALUES (?, 'success', ?)", started, listings
+    )
 
 
 @pytest.fixture
@@ -77,12 +86,16 @@ def seeded(blank):
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             *(source, key, f"Example {key}", launch, first, first, interest, gone),
         )
-    for key, first, judged, dropped in LISTINGS:
+    for shop, at in BASELINED:
+        db.run("INSERT INTO seen_sources (source, baselined) VALUES (?, ?)", shop, at)
+    for shop, key, first, judged, dropped in LISTINGS:
         db.run(
             "INSERT INTO listings (source, key, name, url, first_seen, last_seen, judged, dropped)"
-            " VALUES ('Sample Keys', ?, ?, 'https://shop.example/', ?, ?, ?, ?)",
-            *(key, f"Example {key}", first, first, judged, dropped),
+            " VALUES (?, ?, ?, 'https://shop.example/', ?, ?, ?, ?)",
+            *(shop, key, f"Example {key}", first, first, judged, dropped),
         )
+    for started in SWEEPS:
+        sweep(db, started)
     return blank
 
 
@@ -110,7 +123,7 @@ def test_the_tiles_say_what_each_sum_stands_on(seeded):
             "note": "4 pieces, 1 with no price, 2 estimated",
         },
         {
-            "label": "Ordered over a year ago",
+            "label": "On order for a year or more",
             "value": "£600",
             "note": "1 piece, 1 estimated",
             "tone": "warn",
@@ -129,6 +142,38 @@ def test_a_tile_with_no_piece_says_none(blank):
         {"label": "In cancelled orders", "value": "none", "note": "no pieces"},
         {"label": "In refunded orders", "value": "none", "note": "no pieces"},
         {"label": "At risk in lost orders", "value": "none", "note": "no pieces"},
+    ]
+
+
+def test_a_sum_of_no_price_at_all_is_unknown_and_not_nothing(blank):
+    _, db = blank
+    collection.replace(db, [RECORDS[3]])
+    assert section(db, "Money outstanding")["items"][0] == {
+        "label": "On order",
+        "value": "unknown",
+        "note": "1 piece, 1 with no price",
+    }
+
+
+def test_a_year_on_order_starts_on_the_anniversary(blank):
+    _, db = blank
+    collection.replace(
+        db,
+        [
+            {"id": f"P{day}", "item": "Piece", "date": f"2025-03-{day}", "gbp_paid": day}
+            | {"state": "chase: not shipped"}
+            for day in (18, 19)
+        ],
+    )
+    assert section(db, "Money outstanding")["items"][1] == {
+        "label": "On order for a year or more",
+        "value": "£18",
+        "note": "1 piece",
+        "tone": "warn",
+    }
+    assert [r[1] for r in section(db, "Oldest orders")["rows"]] == [
+        "18 Mar 2025, 1 year ago",
+        "19 Mar 2025, 11 months ago",
     ]
 
 
@@ -194,32 +239,34 @@ def test_group_buys_are_counted_by_launch_month_and_kind(seeded):
     ]
     assert one["note"] == (
         "Covers 4 of 6 group buys tracked, by launch month: 2 have only a quarter or no date yet."
-        " Tracking covers keyboards since 3 Feb 2026 and keycaps since 20 Jan 2026, so earlier"
-        " months show only what was still listed then. Interest checks are left out."
+        " Tracking covers keyboards since Tue 3 Feb 2026 and keycaps since Tue 20 Jan 2026, so"
+        " earlier months show only what was still listed then. Interest checks are left out."
     )
 
 
 def test_new_listings_are_counted_in_whole_weeks_without_a_first_read(seeded):
-    (panel,) = section(seeded[1], "New listings each week")["panels"]
+    one = section(seeded[1], "New listings each week")
+    (panel,) = one["panels"]
     assert [(p["at"], p["value"]) for p in panel["points"]] == [
         ("2026-03-02", 2.0),  # not the later shop's first read, nor the hidden listing
         ("2026-03-09", 1.0),
     ]
     assert panel["sentence"] == "1 listing in the last whole week, against 2 in the week before."
+    assert one["note"].endswith("and so are listings a Never word hides.")
 
 
-def test_the_week_after_the_first_read_counts_even_with_nothing_new_in_it(blank):
+def test_a_week_no_sweep_read_a_shop_in_is_not_a_quiet_week(blank):
     _, db = blank
-    db.run(
-        "INSERT INTO listings (source, key, name, url, first_seen, last_seen) VALUES"
-        " ('Sample Keys', 'base', 'Example', 'https://shop.example/', ?, ?)",
-        *["2026-02-24 09:00:00"] * 2,
-    )
-    (panel,) = section(db, "New listings each week")["panels"]
-    assert [(p["at"], p["value"]) for p in panel["points"]] == [
+    db.run("INSERT INTO seen_sources (source, baselined) VALUES (?, ?)", *BASELINED[0])
+    sweep(db, "2026-03-03 09:00:00", listings=0)  # it ran, and read nothing
+    sweep(db, "2026-03-10 09:00:00")
+    one = section(db, "New listings each week")
+    # the week after the first read is a whole week, with or without a new listing in it
+    assert [(p["at"], p["value"]) for p in one["panels"][0]["points"]] == [
         ("2026-03-02", 0.0),
         ("2026-03-09", 0.0),
     ]
+    assert one["note"].endswith(" No sweep read a shop in 1 of these weeks, so it shows none.")
 
 
 def test_a_date_that_is_not_one_is_no_date(blank):
