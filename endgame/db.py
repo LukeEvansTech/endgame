@@ -102,6 +102,9 @@ def migrate(c: sqlite3.Connection) -> None:
     # deadline alert it was sent, 'soon' or 'last', as called is for the mail.
     add_column(c, "buys", "fav", "INTEGER NOT NULL DEFAULT 0")
     add_column(c, "buys", "nudged", "TEXT")
+    # The image address whose bytes were last refused as a photo, and the day: sweep.buy_photo.
+    add_column(c, "buys", "refused_image", "TEXT NOT NULL DEFAULT ''")
+    add_column(c, "buys", "refused_on", "TEXT NOT NULL DEFAULT ''")
     # A row still at version 0 has not been carried over: his old word is copied once. Asked of
     # the rows, not of the column having just been added, so a start cut short is finished.
     c.execute(
