@@ -358,17 +358,15 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     @app.get("/today", response_class=HTMLResponse)
     def new_today(request: Request):
         """What the last sweep that read anything saw for the first time: the group buys, then
-        the shops' listings. A failed sweep did not look, so it empties nothing; a sweep that
-        found nothing new leaves the page empty, with nothing older in its place."""
-        run = db.one(
-            "SELECT started, finished FROM runs WHERE status IN ('success', 'partial')"
-            " ORDER BY id DESC"
-        )
+        the shops' listings. A sweep that read nothing did not look, so it empties nothing; one
+        that found nothing new leaves the page empty, with nothing older in its place."""
+        run = db.one(f"SELECT started, finished FROM runs WHERE {runs.DELIVERED} ORDER BY id DESC")
         since, until = (run["started"], run["finished"]) if run else ("", "")
-        buys = groupbuys.first_seen_in(db, today(), s.regions, since, until)
-        shown = db.all(
+        buys, theirs = groupbuys.new_in(db, today(), s.regions, since, until)
+        found = db.all(
             f"{SHOWN} AND first_seen BETWEEN ? AND ? ORDER BY liked DESC, name", since, until
         )
+        shown = [r for r in found if r["url"] not in theirs]
         return browse(
             request,
             "today",

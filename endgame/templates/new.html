@@ -66,7 +66,7 @@
 {% if today %}{{ fkp.page_head("Today", level=1) }}{% endif %}
 {% if not parts %}
 {% if today %}
-<div class="panel">{% call fkp.empty("The last sweep found nothing new" if swept else "No sweep has finished yet", "", "Open New", "/new") %}<a class="btn" href="/buys">Open Group buys</a>{% endcall %}</div>
+<div class="panel">{% call fkp.empty("The last sweep found nothing new" if swept else "No sweep has read anything yet", "", "Open New", "/new") %}<a class="btn" href="/buys">Open Group buys</a>{% endcall %}</div>
 {% else %}
 <div class="panel">{{ fkp.empty("No new listings to show yet", "A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new.") }}</div>
 {% endif %}

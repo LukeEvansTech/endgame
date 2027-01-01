@@ -23,12 +23,15 @@ holds what the code does not say.
   its `show`, `kind`, `conflict` or `q` still opens it.
 - **Today is what the last sweep saw for the first time** (the owner's decision, 2027-01-01):
   the group buys, then the shops' listings, whose `first_seen` lies between the start and the
-  end of the last sweep that read anything. A sweep that found nothing new leaves Today empty,
-  with no older sweep's in its place; a failed one did not look and changes nothing. As in the
-  mail, a baseline's buys, interest checks and a buy he turned down are left out.
-- **Pre-orders and in-stock items are one part of Today.** A listing keeps the shop's first
-  eight tags and no stock field, and about half the listings carry no tag that says which of
-  the two they are, so no rule splits them.
+  end of the last sweep that read anything (`runs.DELIVERED`). A sweep that found nothing new
+  leaves Today empty, with no older sweep's in its place; one that read nothing did not look
+  and changes nothing. As in the mail, a baseline's buys, interest checks and a buy he turned
+  down are left out. A shop's page for a buy that is on Today is that buy, so it is not a
+  listing there as well; nor is a shop's page for an interest check or a buy he turned down
+  (`groupbuys.new_in`).
+- **Pre-orders and in-stock items are one part of Today.** A listing keeps at most eight of
+  the shop's labels (its product type, then its tags) and no stock field, and about half the
+  listings carry no label that says which of the two they are, so no rule splits them.
 - **A shop listing has no page and no rating.** Today and New draw in fieldkit's four views
   (`web.BROWSE`, `new.html`), and the viewer's link is the shop's address. A group buy on Today
   links where Group buys links it (`web.buy_link`) and is rated there, not on Today.

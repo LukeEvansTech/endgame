@@ -7,7 +7,7 @@ import itertools
 from endgame import groupbuys, sweep
 from endgame.web import create_app
 from fastapi.testclient import TestClient
-from fieldkit import runs
+from fieldkit import collect, runs
 from test_app import BASE, buy, env, item  # noqa: F401  # pylint: disable=unused-import
 
 
@@ -22,7 +22,7 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     client = TestClient(create_app(s, db), base_url=BASE)
     home = client.get("/", follow_redirects=False)
     assert (home.status_code, home.headers["location"]) == (307, "/today")
-    assert "No sweep has finished yet" in client.get("/today").text
+    assert "No sweep has read anything yet" in client.get("/today").text
     state["buys"] = [buy("old", "GMK Old", 30)]
     sweep.run(db, s)  # the baseline: it saw everything for the first time, and none of it is new
     empty = client.get("/today").text
@@ -35,6 +35,11 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     assert "Older One" in client.get("/today").text
     state["like"] = {"A Pick": (3, "a made-up reason")}
     state["shop"] += [item("4", "Plain One"), item("5", "A Pick")]
+    # a shop's own page for a buy: one new today, one turned down, one an earlier sweep found
+    state["shop"] += [
+        collect.Item(key, f"{key} At The Shop", f"https://near.example/{key}", "10.00 USD")
+        for key in ("fresh", "no", "earlier")
+    ]
     state["buys"] += [
         buy("soon", "GMK Soon", 40, launch=3),
         buy("fresh", "GMK Fresh", 25),
@@ -48,12 +53,14 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     page = client.get("/today").text
     # one viewer over both kinds: the group buys, open then coming, then the listings, the pick
     # first; nothing an earlier sweep found, and nothing to rate
-    assert 'class="loupe loupe-whole"' in page and page.count('class="loupe-slide"') == 4
-    order = [
-        page.index(f">{name}</a></h2>") for name in ("GMK Fresh", "GMK Soon", "A Pick", "Plain One")
-    ]
+    assert 'class="loupe loupe-whole"' in page and page.count('class="loupe-slide"') == 5
+    names = ("GMK Fresh", "GMK Soon", "A Pick", "Plain One", "earlier At The Shop")
+    order = [page.index(f">{name}</a></h2>") for name in names]
     assert order == sorted(order)
     assert not any(old in page for old in ("Older One", "GMK Earlier", "GMK Old", "Turned Down"))
+    # a shop's page for a buy on Today is that buy, and one for a buy he turned down is nothing;
+    # one for an older buy is a listing: the shop has it from today
+    assert "fresh At The Shop" not in page and "no At The Shop" not in page
     # a buy links where Group buys links it, and one with no photo still has its slide
     assert '<h2><a href="https://near.example/fresh">GMK Fresh</a></h2>' in page
     assert f'<h2><a href="/buys?show=coming#buy-{soon}">GMK Soon</a></h2>' in page
@@ -72,7 +79,7 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     assert 'data-find="buys listings"' in cards and 'data-find="buys listings"' not in page
     heads = [
         cards.index('<h2>Group buys</h2><span class="muted num">2</span>'),
-        cards.index('<h2>Pre-orders and in stock</h2><span class="muted num">2</span>'),
+        cards.index('<h2>Pre-orders and in stock</h2><span class="muted num">3</span>'),
     ]
     assert heads == sorted(heads) and '<form class="rating"' not in cards
     assert client.get("/today?view=photos").text.count("grid-big") == 2
@@ -82,13 +89,13 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     # New opens as cards, with the month's listings, and has the same views
     new = client.get("/new").text
     assert "loupe-whole" not in new and "Older One" in new and 'href="/new?view=viewer"' in new
-    assert client.get("/new?view=viewer").text.count('class="loupe-slide"') == 3
+    assert client.get("/new?view=viewer").text.count('class="loupe-slide"') == 6
     assert "<table" in client.get("/new?view=list").text
     # a shop's address is its own text, and so is a tracker's: spaces in one are kept, and one
     # that is no web address is never a link, in any view
     db.run("UPDATE listings SET url = 'https://shop.example/a  b?c=d' WHERE key = '4'")
     db.run("UPDATE listings SET url = 'javascript:alert(1)' WHERE key = '5'")
-    db.run("UPDATE buys SET url = 'https://ic.example/a b', vendors = '[]' WHERE key = 'fresh'")
+    db.run("UPDATE buys SET url = 'https://ic.example/a b' WHERE id = ?", soon)
     for view in ("viewer", "photos", "cards", "list"):
         drawn = client.get(f"/today?view={view}").text
         assert 'href="https://shop.example/a%20%20b?c=d"' in drawn and "javascript:" not in drawn
@@ -97,13 +104,13 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     shop, buys = state["shop"], state["buys"]
     state["shop"] = state["buys"] = None
     sweep.run(db, s)
-    assert client.get("/today").text.count('class="loupe-slide"') == 4
+    assert client.get("/today").text.count('class="loupe-slide"') == 5
     # a sweep that found nothing new empties Today: nothing older takes its place
     state["shop"], state["buys"] = shop, buys
     sweep.run(db, s)
     empty = client.get("/today").text
     assert "The last sweep found nothing new" in empty and "loupe-slide" not in empty
-    assert not any(name in empty for name in ("GMK Fresh", "GMK Soon", "A Pick", "Plain One"))
+    assert not any(name in empty for name in names)
     assert "A Pick" in client.get("/new").text and "GMK Fresh" in client.get("/buys").text
 
 

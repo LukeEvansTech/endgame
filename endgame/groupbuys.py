@@ -472,16 +472,21 @@ def due(db: DB, today: dt.date, regions: tuple[str, ...]) -> tuple[list[dict], l
     return new, closing
 
 
-def first_seen_in(
+def new_in(
     db: DB, today: dt.date, regions: tuple[str, ...], since: str, until: str
-) -> list[dict]:
-    """The buys first listed between two ledger times, open or coming, as Today shows them. As in
-    the mail, never a baseline's, an interest check or one he turned down."""
-    return [
+) -> tuple[list[dict], set[str]]:
+    """Today's group buys: first listed between two ledger times, open or coming and, as in the
+    mail, never a baseline's, an interest check or one he turned down. With them, the addresses
+    Today shows no shop listing at: a shop's page for one of these is that buy, not a listing as
+    well, and one for an interest check or a buy he turned down is neither."""
+    listed = find(db, today, regions) + find(db, today, regions, "coming")
+    new = [
         b
-        for b in find(db, today, regions) + find(db, today, regions, "coming")
+        for b in listed
         if since <= b["first_seen"] <= until and b["announced"] != "baseline" and b["vote"] != "bad"
     ]
+    skip = new + [b for b in listed if b["vote"] == "bad"] + find(db, today, regions, "interest")
+    return new, {u for b in skip for u in [b["url"], *(v["url"] for v in b["vendors"])]}
 
 
 def nudges(db: DB, today: dt.date, regions: tuple[str, ...]) -> list[dict]:
