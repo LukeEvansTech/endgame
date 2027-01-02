@@ -64,7 +64,7 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     groupbuys.rate(db, no, "bad")
     page = client.get("/today").text
     # one viewer over both kinds: the group buys, open then coming, then the listings, the pick
-    # first; nothing an earlier sweep found, and nothing to rate
+    # first; nothing an earlier sweep found
     assert 'class="loupe loupe-whole"' in page and page.count('class="loupe-slide"') == 6
     names = ("GMK Fresh", "Board Check", "GMK Soon", "A Pick", "Plain One", "earlier At The Shop")
     order = [page.index(f">{name}</a></h2>") for name in names]
@@ -79,7 +79,9 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
     assert '<p class="loupe-price">25 days left</p>' in page
     assert '<h2><a href="https://shop.example/5">A Pick</a></h2>' in page
     assert 'src="/img/made-up.jpg"' in page and "/design/loupe.js" in page
-    assert '<form class="rating"' not in page and "<kbd>G</kbd>" not in page
+    # the group buys are rated in the viewer and on their cards, the listings nowhere
+    assert page.count('name="at"') == 3 and page.count(">Favourite</button>") == 3
+    assert page.count('<form class="rating"') == 6 and "<kbd>G</kbd>" in page
     # the tabs in their order, and the switch with the view the page opens in first
     tabs = [page.index(f'href="{path}"') for path in ("/today", "/buys", "/collection")]
     assert tabs == sorted(tabs)
@@ -93,9 +95,10 @@ def test_today_is_home_and_shows_what_the_last_sweep_found_new(env, monkeypatch)
         cards.index('<h2>Group buys</h2><span class="muted num">3</span>'),
         cards.index('<h2>Pre-orders and in stock</h2><span class="muted num">3</span>'),
     ]
-    assert heads == sorted(heads) and '<form class="rating"' not in cards
+    assert heads == sorted(heads) and cards.count('<form class="rating"') == 3
     assert client.get("/today?view=photos").text.count("grid-big") == 2
     listed = client.get("/today?view=list").text
+    assert listed.count('<form class="rating"') == 3
     assert listed.count("<table") == 2 and 'class="scroll"' in listed and "grid-big" not in listed
     assert "a made-up reason" in listed and "Plain One" in listed and "25 days left" in listed
     # New opens as cards, with the month's listings, and has the same views
@@ -161,3 +164,41 @@ def test_settings_choose_the_home_page_and_each_view_and_old_links_open_group_bu
     assert opens("/?show=fav&q=gmk") == "/buys?show=fav&q=gmk"
     assert opens("/?kind=keyboard&conflict=3") == "/buys?kind=keyboard&conflict=3"
     assert client.get("/?show=nope").status_code == 404
+
+
+def test_a_group_buy_is_rated_on_today_and_the_press_comes_back_there(env):  # noqa: F811
+    s, db, state = env
+    state["buys"] = [buy("old", "GMK Old", 30)]
+    sweep.run(db, s)
+    state["buys"] += [buy("a", "GMK First", 20), buy("b", "GMK Second", 25)]
+    db.run("UPDATE runs SET started = '2020-01-01 00:00:00', finished = '2020-01-01 00:00:01'")
+    sweep.run(db, s)
+    client = TestClient(create_app(s, db), base_url=BASE)
+    first = db.one("SELECT id FROM buys WHERE key = 'a'")["id"]
+
+    def press(where="want", **form):
+        row = db.one("SELECT vote_rev FROM buys WHERE id = ?", first)
+        sent = {"back": "today", "version": row["vote_rev"]} | form
+        went = client.post(f"/buy/{first}/{where}", data=sent, follow_redirects=False)
+        now = db.one("SELECT vote, fav FROM buys WHERE id = ?", first)
+        assert went.status_code == 303
+        return went.headers["location"], now["vote"] or "", now["fav"]
+
+    # the viewer sends its place, and the same press again takes the rating off
+    assert press(rating="good", at=0) == ("/today?view=viewer#at0", "good", 0)
+    assert press(rating="good", at=0) == ("/today?view=viewer#at0", "", 0)
+    # a card comes back in the view it was drawn in, and never in one that does not exist
+    assert press(rating="good", view="list") == (f"/today?view=list#buy-{first}", "good", 0)
+    assert press("fav", fav="on", view="cards") == (f"/today?view=cards#buy-{first}", "good", 1)
+    assert press(rating="clear", view="nope") == (f"/today#buy-{first}", "", 1)
+    for view in ("viewer", "photos", "cards", "list"):
+        assert f'id="buy-{first}"' in client.get(f"/today?view={view}").text
+    # a press on a page that has gone stale saves nothing, and Today says so
+    where, vote, _ = press(rating="bad", version=0, at=0)
+    assert (where, vote) == (f"/today?view=viewer&conflict={first}#at0", "")
+    said = client.get(where).text
+    assert "Your change was not saved. GMK First now shows No rating." in said
+    # Bad puts it away; Group buys still lists it, where the rating comes off
+    assert press(rating="bad", at=0) == ("/today?view=viewer#at0", "bad", 1)
+    assert "GMK First" not in client.get("/today").text
+    assert "GMK Second" in client.get("/today").text and "GMK First" in client.get("/buys").text

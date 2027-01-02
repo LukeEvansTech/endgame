@@ -3,8 +3,19 @@
 {% macro words(b) -%}
 {{ b.name }} {{ "Keyboard" if b.kind == "keyboard" else "Keycaps" }} {{ b.designer }} {{ b.vendors | map(attribute='name') | join(' ') }} {{ b.reason }}
 {%- endmacro %}
-{#- A group buy's cell but for its buttons, which only Group buys draws. href is where its photo
-  and name go. -#}
+{#- Good, Bad and Favourite. fields say where a press goes back to. -#}
+{% macro buttons(b, fields) -%}
+<form class="rating" method="post" action="/buy/{{ b.id }}/want">
+  <input type="hidden" name="version" value="{{ b.vote_rev }}">
+  {% for name, value in fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <div class="acts wrap">
+    {{ fkp.button(fk.verdict.good, "ok", name="rating", value="clear" if b.vote == "good" else "good", pressed=b.vote == "good") }}
+    {{ fkp.button(fk.verdict.bad, "bad", name="rating", value="clear" if b.vote == "bad" else "bad", pressed=b.vote == "bad") }}
+    {{ fkp.button("Favourite", formaction="/buy/" ~ b.id ~ "/fav", name="fav", value="off" if b.fav else "on", pressed=b.fav == 1, title="Reminds you before it closes") }}
+  </div>
+</form>
+{%- endmacro %}
+{#- A group buy's cell but for its buttons. href is where its photo and name go. -#}
 {% macro body(b, href) -%}
 <div class="cell-body">
   <span class="cell-head"><span>{{ b.when }}{% if b.mine %} {{ fkp.badge("For you", "ok") }}{% endif %}</span><span class="num">{{ b.ends or b.launch }}</span></span>
