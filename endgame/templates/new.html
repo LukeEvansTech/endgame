@@ -27,14 +27,15 @@
   <div class="scroll" tabindex="0" role="region" aria-label="{{ title }}">
     <table>
       {% if buys %}
-      <thead><tr><th>Group buy</th><th>Type</th><th>Shops</th><th>When</th></tr></thead>
+      <thead><tr><th>Group buy</th><th>Type</th><th>Shops</th><th>When</th><th>Rating</th></tr></thead>
       <tbody>
         {% for b in rows %}
-        <tr data-q="{{ buy.words(b) }}">
+        <tr data-q="{{ buy.words(b) }}" id="buy-{{ b.id }}">
           <td><div class="item"><span><b><a href="{{ b.href }}" rel="noopener noreferrer">{{ b.name }}</a></b>{% if b.reason %}<small>{{ b.reason }}</small>{% endif %}</span></div></td>
           <td data-label="Type">{{ "Keyboard" if b.kind == "keyboard" else "Keycaps" }}</td>
           <td data-label="Shops">{{ b.shops }}</td>
           <td data-label="When">{{ b.when }}</td>
+          <td data-label="Rating">{{ buy.buttons(b, {"back": "today", "view": view}) }}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -57,7 +58,7 @@
 {% else %}
 {{ fkp.page_head(title, rows | length) }}
 <ul class="grid{{ ' grid-big' if large or view == 'photos' }}">
-  {%- for r in rows %}{% if buys %}<li class="cell" data-q="{{ buy.words(r) }}">{{ buy.body(r, r.href) }}</li>{% else %}{{ cell(r) }}{% endif %}{% endfor -%}
+  {%- for r in rows %}{% if buys %}<li class="cell" data-q="{{ buy.words(r) }}" id="buy-{{ r.id }}">{{ buy.body(r, r.href) }}{{ buy.buttons(r, {"back": "today", "view": view}) }}</li>{% else %}{{ cell(r) }}{% endif %}{% endfor -%}
 </ul>
 {% endif %}
 </div>
@@ -76,11 +77,13 @@
 {% if view != "viewer" %}{{ fkp.finder(parts | map(attribute=2) | join(" "), placeholder="Name, shop or reason") }}{% endif %}
 {% endif %}
 {% if view == "viewer" %}
-{#- The viewer over the cards: the photo, its name and its price, or when a group buy closes. -#}
+{#- The viewer over the cards: the photo, its name and its price, or when a group buy closes
+  with its Good and Bad. -#}
 {% set slides = [] %}
 {% for _title, rows, _id, _large, buys in parts %}
 {% for r in rows %}
-{% set _ = slides.append(dict(name=r.name, href=r.href if buys else r.url | address, pic="/img/" ~ r.photo if r.photo else "", price=r.when if buys else r.price or "No price shown")) %}
+{% set _ = slides.append(dict(name=r.name, href=r.href if buys else r.url | address, pic="/img/" ~ r.photo if r.photo else "", price=r.when if buys else r.price or "No price shown",
+  rate=dict(action="/buy/" ~ r.id ~ "/want", rated=r.vote or "", fields={"back": "today", "version": r.vote_rev}) if buys else none)) %}
 {% endfor %}
 {% endfor %}
 {{ fkp.loupe(slides, "Today" if today else "New", "Open listing", whole=true) }}

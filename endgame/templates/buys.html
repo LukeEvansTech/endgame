@@ -16,16 +16,7 @@
   {% for b in buys %}
   <li class="cell" id="buy-{{ b.id }}" data-q="{{ buy.words(b) }}">
     {{ buy.body(b, b.link or '#buy-' ~ b.id) }}
-    <form class="rating" method="post" action="/buy/{{ b.id }}/want">
-      <input type="hidden" name="version" value="{{ b.vote_rev }}">
-      <input type="hidden" name="kind" value="{{ kind }}">
-      <input type="hidden" name="back" value="{{ show }}">
-      <div class="acts wrap">
-        {{ fkp.button(fk.verdict.good, "ok", name="rating", value="clear" if b.vote == "good" else "good", pressed=b.vote == "good") }}
-        {{ fkp.button(fk.verdict.bad, "bad", name="rating", value="clear" if b.vote == "bad" else "bad", pressed=b.vote == "bad") }}
-        {{ fkp.button("Favourite", formaction="/buy/" ~ b.id ~ "/fav", name="fav", value="off" if b.fav else "on", pressed=b.fav == 1, title="Reminds you before it closes") }}
-      </div>
-    </form>
+    {{ buy.buttons(b, {"kind": kind, "back": show}) }}
   </li>
   {% endfor %}
 </ul>

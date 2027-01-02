@@ -156,6 +156,47 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         target = pages.href(BUYS, filters) if filters else views.home(db, HOMES)
         return RedirectResponse(target, status_code=307)
 
+    def not_saved(conflict: int, rows: list[dict]) -> list[tuple[str, str]]:
+        """What a page says when a rating was refused because the buy had changed since."""
+        if not 0 < conflict < 2**63:
+            return []
+        # The row the page draws, so the two agree; a Bad vote may have taken it off the page.
+        current = next((r for r in rows if r["id"] == conflict), None) or db.one(
+            "SELECT name, vote FROM buys WHERE id = ?", conflict
+        )
+        if not current:
+            return []
+        choice = (current["vote"] or "no rating").capitalize()
+        return [
+            (
+                "bad",
+                f"Your change was not saved. {current['name']} now shows {choice}. Review the refreshed list before rating again.",
+            )
+        ]
+
+    def pressed(  # pylint: disable=too-many-arguments
+        buy_id: int,
+        back: str,
+        kind: str,
+        view: str,
+        at: int | None,
+        conflict: bool = False,
+        gone: bool = False,
+    ) -> RedirectResponse:
+        """Back to the page a buy was rated on: Today in the view it was drawn in, and at its
+        place in the viewer when that sent one, else the list on Group buys."""
+        refused = buy_id if conflict else None
+        if back == "today":
+            view = "viewer" if at is not None else view if view in dict(views.BROWSE) else ""
+            target = pages.href("/today", view=view, conflict=refused)
+        else:
+            show, kind = back if back in shows else "", kind if kind in kinds else ""
+            target = pages.href(BUYS, show=show, kind=kind, conflict=refused)
+        # A buy rated Bad has left Today: back to the group buys it was among.
+        place = "#buys" if gone and back == "today" else f"#buy-{buy_id}"
+        place = f"#at{at}" if at is not None else "" if conflict else place
+        return RedirectResponse(target + place, 303)
+
     @app.get(BUYS, response_class=HTMLResponse)
     def buys(request: Request, show: str = "", conflict: int = 0, kind: str = ""):
         """Group buys, the soonest deadline first."""
@@ -164,20 +205,6 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         rows = groupbuys.find(db, today(), s.regions, show)
         if kind:
             rows = [r for r in rows if r["kind"] == kind]
-        notices = []
-        if 0 < conflict < 2**63:
-            # A Bad vote may have removed the buy from For you. Prefer the displayed snapshot.
-            current = next((r for r in rows if r["id"] == conflict), None) or db.one(
-                "SELECT name, vote FROM buys WHERE id = ?", conflict
-            )
-            if current:
-                choice = (current["vote"] or "no rating").capitalize()
-                notices.append(
-                    (
-                        "bad",
-                        f"Your change was not saved. {current['name']} now shows {choice}. Review the refreshed list before rating again.",
-                    )
-                )
         return page(
             request,
             "buys.html",
@@ -188,7 +215,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             show=show,
             shows=shows,
             nothing=groupbuys.nothing(show, kind),
-            notices=notices,
+            notices=not_saved(conflict, rows),
         )
 
     @app.post("/buy/{buy_id}/want")
@@ -199,22 +226,21 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         back: str = Form(""),
         kind: str = Form(""),
         version: int = Form(-1),
+        view: str = Form(""),
+        at: int | None = Form(None, ge=0),
     ):
         if value:  # a page opened before the shared store posts value=1, 0 or -1
             rating = {"1": "good", "-1": "bad", "0": "clear"}.get(value, "")
-        show = back if back in shows else ""
-        kind = kind if kind in kinds else ""
+        if at is not None:  # the viewer always sends the word: one already given takes it off
+            had = db.one("SELECT vote FROM buys WHERE id = ?", buy_id)
+            rating = "clear" if had and had["vote"] == rating else rating
         if rating in ("clear", "good", "bad"):
             try:
                 # Versions are non-negative. An old, unversioned form can only reload the list.
                 if groupbuys.rate(db, buy_id, "" if rating == "clear" else rating, seen=version):
-                    return RedirectResponse(
-                        pages.href(BUYS, show=show, kind=kind) + f"#buy-{buy_id}", 303
-                    )
+                    return pressed(buy_id, back, kind, view, at, gone=rating == "bad")
             except verdict.Stale:
-                return RedirectResponse(
-                    pages.href(BUYS, show=show, kind=kind, conflict=buy_id), 303
-                )
+                return pressed(buy_id, back, kind, view, at, conflict=True)
         raise pages.not_found("Group buy not found", "Open Group buys", BUYS)
 
     @app.post("/buy/{buy_id}/fav")
@@ -223,11 +249,10 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         fav: str = Form(""),
         back: str = Form(""),
         kind: str = Form(""),
+        view: str = Form(""),
     ):
-        show = back if back in shows else ""
-        kind = kind if kind in kinds else ""
         if fav in ("on", "off") and groupbuys.favourite(db, buy_id, fav == "on"):
-            return RedirectResponse(pages.href(BUYS, show=show, kind=kind) + f"#buy-{buy_id}", 303)
+            return pressed(buy_id, back, kind, view, None)
         raise pages.not_found("Group buy not found", "Open Group buys", BUYS)
 
     def mail_want(fields: dict[str, str], undo: bool = False):
@@ -356,7 +381,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         )
 
     @app.get("/today", response_class=HTMLResponse)
-    def new_today(request: Request):
+    def new_today(request: Request, conflict: int = 0):
         """What the last sweep that read anything saw for the first time: the group buys, then
         the shops' listings. A sweep that read nothing did not look, so it empties nothing; one
         that found nothing new leaves the page empty, with nothing older in its place."""
@@ -382,6 +407,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             # One part: a shop's tags do not say which of the two a listing is.
             ("Pre-orders and in stock", shown, "listings", False, False),
             swept=until,
+            notices=not_saved(conflict, buys),
         )
 
     @app.get("/likes", response_class=HTMLResponse)

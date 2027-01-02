@@ -37,7 +37,10 @@ holds what the code does not say.
   listings carry no label that says which of the two they are, so no rule splits them.
 - **A shop listing has no page and no rating.** Today and New draw in fieldkit's four views
   (`web.BROWSE`, `new.html`), and the viewer's link is the shop's address. A group buy on Today
-  links where Group buys links it (`web.buy_link`) and is rated there, not on Today.
+  links where Group buys links it (`web.buy_link`) and has the same Good, Bad and Favourite
+  (`_buy.html`, `buttons`; the owner's decision, 2027-01-02). A press there sends
+  `back=today` with the view, or its place from the viewer (`at`), and `web.pressed` goes back
+  to it. Bad puts the buy away from Today; Group buys still lists it, to take the rating off.
 - **`ENDGAME_SCHEDULE=off` turns the watch off.** The collection and the group buys are useful
   with no shop being read. The Runs page then says so and has no run-now button.
 - **`/img/{name}` answers without sign-in**, because the mail shows the same photos and a mail
