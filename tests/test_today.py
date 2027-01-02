@@ -198,7 +198,11 @@ def test_a_group_buy_is_rated_on_today_and_the_press_comes_back_there(env):  # n
     assert (where, vote) == (f"/today?view=viewer&conflict={first}#at0", "")
     said = client.get(where).text
     assert "Your change was not saved. GMK First now shows No rating." in said
-    # Bad puts it away; Group buys still lists it, where the rating comes off
+    # Bad puts it away, and goes back to the group buys it was among
+    assert press(rating="bad", view="cards") == ("/today?view=cards#buys", "bad", 1)
+    assert 'id="buys"' in client.get("/today?view=cards").text
+    assert press(rating="clear")[1] == ""
+    # Group buys still lists it, where the rating comes off
     assert press(rating="bad", at=0) == ("/today?view=viewer#at0", "bad", 1)
     assert "GMK First" not in client.get("/today").text
     assert "GMK Second" in client.get("/today").text and "GMK First" in client.get("/buys").text
